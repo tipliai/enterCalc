@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.2.0 - November 8, 2026
+## 1.2.0 - November 10, 2026
 
 - Added iPhone Duo support.
 - Use two calculators side by side on iPhone Duo and iPad.
@@ -10,7 +10,7 @@
 - Improved VoiceOver support and accessibility.
 - Fixed calculation, layout, and macOS settings issues.
 
-## 1.1.0 - October 7, 2026
+## 1.1.0 - October 8, 2026
 
 - New currency mode with VAT and tip tools.
 - Customize function keys and save your own VAT and tip rates.
@@ -19,6 +19,6 @@
 - Fixed percentage calculations, currency editing, and macOS theme issues.
 - Improved accessibility.
 
-## 1.0.0 - June 12, 2026
+## 1.0.0 - June 11, 2026
 
 - Initial release.
