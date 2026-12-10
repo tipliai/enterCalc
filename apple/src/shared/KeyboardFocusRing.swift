@@ -48,6 +48,10 @@ struct KeyboardFocusRing: ViewModifier {
     /// a focus ring only for keyboard focus, and a menu drawn by SwiftUI
     /// (the mode picker, #183) takes focus when it is clicked.
     @State private var isFocusedByPointer = false
+    /// Watches for Space and the arrows while focus came from a click: using
+    /// the control from the keyboard brings the ring back. A local monitor,
+    /// because a focused button takes Space before `onKeyPress` sees it.
+    @State private var keyMonitor: Any?
     #endif
 
     func body(content: Content) -> some View {
@@ -61,20 +65,20 @@ struct KeyboardFocusRing: ViewModifier {
             .onChange(of: isFocused) { _, focused in
                 isFocusedByPointer = focused && Self.currentEventIsPointer
             }
-            // A key on a control focused by a click brings the ring back.
+            .onChange(of: isFocusedByPointer) { _, byPointer in
+                if byPointer { watchForKeys() } else { stopWatchingForKeys() }
+            }
+            .onDisappear { stopWatchingForKeys() }
             .onKeyPress(.space) {
-                isFocusedByPointer = false
                 press()
                 return .handled
             }
             .onKeyPress(.leftArrow) {
-                isFocusedByPointer = false
                 guard let decrement else { return .ignored }
                 decrement()
                 return .handled
             }
             .onKeyPress(.rightArrow) {
-                isFocusedByPointer = false
                 guard let increment else { return .ignored }
                 increment()
                 return .handled
@@ -94,6 +98,29 @@ struct KeyboardFocusRing: ViewModifier {
     }
 
     #if os(macOS)
+    private func watchForKeys() {
+        guard keyMonitor == nil else { return }
+        let pointerFocus = $isFocusedByPointer
+        // The window that was clicked: other windows' keys leave its ring alone.
+        weak var owningWindow = NSApp.currentEvent?.window ?? NSApp.keyWindow
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            // Space, ← and →, without ⌘ ⌥ ⌃, in that window.
+            if let owningWindow, event.window === owningWindow,
+               [49, 123, 124].contains(event.keyCode),
+               event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
+                pointerFocus.wrappedValue = false
+            }
+            return event
+        }
+    }
+
+    private func stopWatchingForKeys() {
+        if let keyMonitor {
+            NSEvent.removeMonitor(keyMonitor)
+            self.keyMonitor = nil
+        }
+    }
+
     private static var currentEventIsPointer: Bool {
         guard let type = NSApp.currentEvent?.type else { return false }
         return [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp].contains(type)
