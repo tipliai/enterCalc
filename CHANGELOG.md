@@ -2,8 +2,8 @@
 
 ## 1.2.1 - Unreleased
 
-- Fixed choosing Basic or Currency from the mode menu on iPhone and iPad, where the menu could open but not let you pick a mode.
-- Mode, VAT and TIP are now available on iPad in landscape.
+- Fixed mode selection bug on iPhone and iPad.
+- Added mode selection to landscape on iPad.
 
 ## 1.2.0 - November 10, 2026
 
