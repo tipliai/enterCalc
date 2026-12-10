@@ -3474,7 +3474,10 @@ private extension EnterCalcIOSView {
                     half: half,
                     resultAreaHeight: resultAreaHeight,
                     resultAreaWidth: geometry.size.width - metrics.innerHorizontalPadding * 2,
-                    showsMemoryLabel: !isLandscapeMode
+                    // The mode row (mode, VAT, TIP) has the room on iPad in
+                    // landscape, where it was the only way to change mode by
+                    // touch; the iPhone's landscape display is too short.
+                    showsMemoryLabel: metrics.mode != .phoneLandscape
                 )
                     .frame(maxWidth: .infinity, minHeight: resultAreaHeight, maxHeight: resultAreaHeight, alignment: .top)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { newFrame in
