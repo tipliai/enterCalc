@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 - Unreleased
+
+- Fixed mode selection bug on iPhone and iPad.
+- Added mode selection to landscape on iPad.
+
 ## 1.2.0 - November 10, 2026
 
 - Added iPhone Duo support.

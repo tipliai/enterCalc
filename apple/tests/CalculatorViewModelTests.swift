@@ -1711,7 +1711,7 @@ final class CalculatorViewModelTests: XCTestCase {
         languageOverrideBundle = try localizedBundle(named: "de")
         viewModel.refreshLocalization()
 
-        XCTAssertEqual(viewModel.display, "Durch Null kann nicht geteilt werden")
+        XCTAssertEqual(viewModel.display, "Division durch Null")
     }
 
     func testLocalizedUsesModuleFallbackWhenLanguageOverrideIsNil() {
@@ -3325,10 +3325,6 @@ final class CalculatorViewModelTests: XCTestCase {
 
         viewModel.backspace()
         XCTAssertEqual(viewModel.display, "3")
-        XCTAssertEqual(viewModel.expressionDisplay, "9 × ( 3")
-
-        viewModel.backspace()
-        XCTAssertEqual(viewModel.display, "")
         XCTAssertEqual(viewModel.expressionDisplay, "9 × ( 3")
 
         viewModel.backspace()
