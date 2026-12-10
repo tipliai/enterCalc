@@ -470,8 +470,19 @@ struct EnterCalcIOSView: View {
     /// by side the other keeps still (#168).
     @State private var copyFlashScreenID: UUID?
     @State private var copyStreakTravel: CGFloat = 1.35
-    @State private var displayShimmerParallaxOffset: CGSize = .zero
-    @State private var displayShimmerAngleDegrees: Double = -28
+    /// The shimmer's tilt, read only by `DisplayShimmerTilt`: device motion
+    /// changes it 30 times a second, and as state here it re-ran this whole
+    /// view each time, rebuilding the open mode menu so its items could not be
+    /// chosen on a real iPhone (#183).
+    @State private var displayShimmerMotion = DisplayShimmerMotion()
+    private var displayShimmerParallaxOffset: CGSize {
+        get { displayShimmerMotion.offset }
+        nonmutating set { displayShimmerMotion.offset = newValue }
+    }
+    private var displayShimmerAngleDegrees: Double {
+        get { displayShimmerMotion.angle }
+        nonmutating set { displayShimmerMotion.angle = newValue }
+    }
     @State private var displayShimmerIntroActive: Bool = false
     @State private var displayFallbackParallaxAnimating: Bool = false
 #if canImport(CoreMotion)
@@ -3463,7 +3474,10 @@ private extension EnterCalcIOSView {
                     half: half,
                     resultAreaHeight: resultAreaHeight,
                     resultAreaWidth: geometry.size.width - metrics.innerHorizontalPadding * 2,
-                    showsMemoryLabel: !isLandscapeMode
+                    // The mode row (mode, VAT, TIP) has the room on iPad in
+                    // landscape, where it was the only way to change mode by
+                    // touch; the iPhone's landscape display is too short.
+                    showsMemoryLabel: metrics.mode != .phoneLandscape
                 )
                     .frame(maxWidth: .infinity, minHeight: resultAreaHeight, maxHeight: resultAreaHeight, alignment: .top)
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { newFrame in
@@ -3725,8 +3739,6 @@ private extension EnterCalcIOSView {
         // secondary colour and without the shimmer (#168).
         let isInactive = isInactiveCalculator(half)
         let resultColor = isInactive ? palette.textSecondary : palette.textPrimary
-        let parallaxX = max(-8, min(8, displayShimmerParallaxOffset.width * 1.8))
-        let parallaxY = max(-8, min(8, displayShimmerParallaxOffset.height * 1.8))
         let displayShape = RoundedRectangle(cornerRadius: metrics.surfaceCornerRadius, style: .continuous)
         let shimmerHardMask = RoundedRectangle(cornerRadius: max(metrics.surfaceCornerRadius - 2.0, 0), style: .continuous)
         let displayBaseColor = isBlueTheme
@@ -3900,7 +3912,7 @@ private extension EnterCalcIOSView {
                             )
                         )
                         .scaleEffect(1.0)
-                        .offset(x: parallaxX, y: parallaxY)
+                        .modifier(DisplayShimmerTilt(motion: displayShimmerMotion))
 
                     displayShape
                         .fill(
@@ -3916,8 +3928,13 @@ private extension EnterCalcIOSView {
                         )
                             .scaleEffect(1.04)
                         // The intro sweep plays on the new screen alone (#168).
-                        .rotationEffect(.degrees(displayShimmerIntroActive && !introAnimationApplies(to: screen) ? displayShimmerBaseAngle() : displayShimmerAngleDegrees))
-                            .offset(x: parallaxX * 1.5, y: parallaxY * 0.55)
+                        .modifier(DisplayShimmerTilt(
+                            motion: displayShimmerMotion,
+                            xScale: 1.5,
+                            yScale: 0.55,
+                            rotates: true,
+                            fixedAngle: displayShimmerIntroActive && !introAnimationApplies(to: screen) ? displayShimmerBaseAngle() : nil
+                        ))
                 }
                 .compositingGroup()
                 .mask { shimmerHardMask }
@@ -7828,5 +7845,31 @@ private struct IOSPressedButtonStyle: ButtonStyle {
                     .allowsHitTesting(false)
             )
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
+    }
+}
+
+/// The display shimmer's tilt from device motion (#183).
+@Observable
+final class DisplayShimmerMotion {
+    var offset: CGSize = .zero
+    var angle: Double = -28
+}
+
+/// Moves and turns a shimmer layer with the device's tilt. The motion is read
+/// here, in this modifier's own body, so a tilt redraws the shimmer alone.
+struct DisplayShimmerTilt: ViewModifier {
+    let motion: DisplayShimmerMotion
+    var xScale: CGFloat = 1
+    var yScale: CGFloat = 1
+    var rotates = false
+    /// Overrides the motion's angle, for the screen the intro sweep skips.
+    var fixedAngle: Double?
+
+    func body(content: Content) -> some View {
+        let parallaxX = max(-8, min(8, motion.offset.width * 1.8))
+        let parallaxY = max(-8, min(8, motion.offset.height * 1.8))
+        content
+            .rotationEffect(.degrees(rotates ? (fixedAngle ?? motion.angle) : 0))
+            .offset(x: parallaxX * xScale, y: parallaxY * yScale)
     }
 }

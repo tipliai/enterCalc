@@ -677,7 +677,9 @@ struct CalculatorWindowView: View {
         let baseResultFontSize: CGFloat = 48
         let displaySpacing: CGFloat = 4
         let baseBasicRowHeight: CGFloat = 16
-        let basicBaseOpacity: Double = 0.15
+        // The row under the display (mode, VAT, TIP) at half strength, as on
+        // iPhone and iPad (#183).
+        let basicBaseOpacity: Double = 0.5
 
         return GeometryReader { displayGeometry in
             let contentHeight = max(1, displayGeometry.size.height - 8 - 3)
@@ -1007,19 +1009,30 @@ struct CalculatorWindowView: View {
                 }
             }
         } label: {
-            HStack(spacing: 3) {
+            HStack(spacing: 4) {
                 Text(macLocalized(current.localizationKey, bundle: currentLocalizationBundle))
                     .font(EnterCalcFont.appFont(size: modeLabelFontSize))
                     .lineLimit(1)
                     .contentTransition(.opacity)
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: modeLabelFontSize * 0.6, weight: .semibold))
+                    .font(.system(size: modeLabelFontSize * 0.55, weight: .semibold))
+                    // Decoration: the menu is one element named "Mode".
+                    .accessibilityHidden(true)
             }
             .foregroundStyle(primaryForeground.opacity(opacity))
             .modeControlsAnimation(value: current)
+            // Room for the keyboard focus ring, which is drawn inside the
+            // control's edge, clear of the text.
+            .padding(.horizontal, 5)
+            .padding(.vertical, 1)
             .contentShape(Rectangle())
         }
-        .menuStyle(.borderlessButton)
+        // Drawn as the SwiftUI label above: the chevrons follow the name, as
+        // on iPhone and iPad (#183). The borderless menu style turned the
+        // label into an AppKit button title and image, put the image first,
+        // and drew its own text colour and inner margin.
+        .menuStyle(.button)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .help(macLocalized("calculator.mode.picker.hint", bundle: currentLocalizationBundle))
@@ -1101,6 +1114,9 @@ struct CalculatorWindowView: View {
         let showsCurrencyTools = viewModel.activeCurrencySymbol != nil
         return HStack(spacing: 6) {
             modePicker(opacity: opacity)
+                // Its focus-ring padding, taken back so the name starts at
+                // the display's content edge.
+                .padding(.leading, -5)
 
             Spacer(minLength: 4)
 
@@ -1112,7 +1128,11 @@ struct CalculatorWindowView: View {
         }
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: max(16, modeLabelFontSize * 1.32), alignment: .leading)
+            // The clip reaches the 5 points the picker hangs out on the
+            // left, so its focus ring keeps its left edge.
+            .padding(.leading, 5)
             .clipped()
+            .padding(.leading, -5)
             .animation(reduceMotionEnabled ? nil : .easeInOut(duration: 0.18), value: opacity)
             .anchorPreference(
                 key: MemoryControlsBoundsKey.self,

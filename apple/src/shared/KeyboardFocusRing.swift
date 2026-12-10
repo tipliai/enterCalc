@@ -44,6 +44,10 @@ struct KeyboardFocusRing: ViewModifier {
 
     #if os(macOS)
     @FocusState private var isFocused: Bool
+    /// Focus that came from a click rather than the keyboard. The Mac shows
+    /// a focus ring only for keyboard focus, and a menu drawn by SwiftUI
+    /// (the mode picker, #183) takes focus when it is clicked.
+    @State private var isFocusedByPointer = false
     #endif
 
     func body(content: Content) -> some View {
@@ -54,16 +58,23 @@ struct KeyboardFocusRing: ViewModifier {
             // button would otherwise also fill itself.
             .focusEffectDisabled()
             .focused($isFocused)
+            .onChange(of: isFocused) { _, focused in
+                isFocusedByPointer = focused && Self.currentEventIsPointer
+            }
+            // A key on a control focused by a click brings the ring back.
             .onKeyPress(.space) {
+                isFocusedByPointer = false
                 press()
                 return .handled
             }
             .onKeyPress(.leftArrow) {
+                isFocusedByPointer = false
                 guard let decrement else { return .ignored }
                 decrement()
                 return .handled
             }
             .onKeyPress(.rightArrow) {
+                isFocusedByPointer = false
                 guard let increment else { return .ignored }
                 increment()
                 return .handled
@@ -73,7 +84,7 @@ struct KeyboardFocusRing: ViewModifier {
                 // shape, which would cut away a ring drawn outside it.
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(Color(nsColor: .keyboardFocusIndicatorColor), lineWidth: 3)
-                    .opacity(isFocused ? 1 : 0)
+                    .opacity(isFocused && !isFocusedByPointer ? 1 : 0)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -81,6 +92,13 @@ struct KeyboardFocusRing: ViewModifier {
         content
         #endif
     }
+
+    #if os(macOS)
+    private static var currentEventIsPointer: Bool {
+        guard let type = NSApp.currentEvent?.type else { return false }
+        return [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp].contains(type)
+    }
+    #endif
 }
 
 extension View {
