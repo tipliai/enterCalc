@@ -1128,7 +1128,11 @@ struct CalculatorWindowView: View {
         }
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: max(16, modeLabelFontSize * 1.32), alignment: .leading)
+            // The clip reaches the 5 points the picker hangs out on the
+            // left, so its focus ring keeps its left edge.
+            .padding(.leading, 5)
             .clipped()
+            .padding(.leading, -5)
             .animation(reduceMotionEnabled ? nil : .easeInOut(duration: 0.18), value: opacity)
             .anchorPreference(
                 key: MemoryControlsBoundsKey.self,

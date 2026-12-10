@@ -61,16 +61,20 @@ struct KeyboardFocusRing: ViewModifier {
             .onChange(of: isFocused) { _, focused in
                 isFocusedByPointer = focused && Self.currentEventIsPointer
             }
+            // A key on a control focused by a click brings the ring back.
             .onKeyPress(.space) {
+                isFocusedByPointer = false
                 press()
                 return .handled
             }
             .onKeyPress(.leftArrow) {
+                isFocusedByPointer = false
                 guard let decrement else { return .ignored }
                 decrement()
                 return .handled
             }
             .onKeyPress(.rightArrow) {
+                isFocusedByPointer = false
                 guard let increment else { return .ignored }
                 increment()
                 return .handled
