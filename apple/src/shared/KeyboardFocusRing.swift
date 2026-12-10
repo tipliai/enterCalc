@@ -101,9 +101,12 @@ struct KeyboardFocusRing: ViewModifier {
     private func watchForKeys() {
         guard keyMonitor == nil else { return }
         let pointerFocus = $isFocusedByPointer
+        // The window that was clicked: other windows' keys leave its ring alone.
+        weak var owningWindow = NSApp.currentEvent?.window ?? NSApp.keyWindow
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            // Space, ← and →, without ⌘ ⌥ ⌃.
-            if [49, 123, 124].contains(event.keyCode),
+            // Space, ← and →, without ⌘ ⌥ ⌃, in that window.
+            if let owningWindow, event.window === owningWindow,
+               [49, 123, 124].contains(event.keyCode),
                event.modifierFlags.intersection([.command, .option, .control]).isEmpty {
                 pointerFocus.wrappedValue = false
             }
