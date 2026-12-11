@@ -813,28 +813,30 @@ public struct MeasurementDisplaySettings: Equatable, Sendable {
 public struct MeasurementFormatter {
     public var settings: MeasurementDisplaySettings
     public var numberStyle: NumberFormatStyle
-    /// The rounding pane's places, applied after the UNIT pane's precision:
-    /// it can only make a result coarser (#139). Decimals keep at most this
-    /// many places; fractions go to halves, quarters and eighths for 1 to 3
-    /// places, and to whole inches for 0.
-    public var roundingPlaces: Int?
+    /// The rounding control's level, applied after the UNIT pane's precision
+    /// (#139). As in Basic, each level drops one more digit, so a higher
+    /// level is coarser: from 2 decimals, level 1 keeps 1 and level 2 whole
+    /// units. A fraction halves its step per level, 1/16 to 1/8, 1/4, 1/2
+    /// and whole inches. Past whole units it stays at whole units.
+    public var roundingLevel: Int?
 
-    public init(settings: MeasurementDisplaySettings, numberStyle: NumberFormatStyle, roundingPlaces: Int? = nil) {
+    public init(settings: MeasurementDisplaySettings, numberStyle: NumberFormatStyle, roundingLevel: Int? = nil) {
         self.settings = settings
         self.numberStyle = numberStyle
-        self.roundingPlaces = roundingPlaces
+        self.roundingLevel = roundingLevel
     }
 
     /// The UNIT pane's precision for `unit`, made coarser by any rounding.
     /// Areas are always decimal.
     public func precision(for unit: MeasurementOutputUnit, power: Int = 1) -> MeasurementPrecision {
         let precision = settings.precision(for: unit, power: power)
-        guard let places = roundingPlaces.map({ max($0, 0) }) else { return precision }
+        guard let level = roundingLevel.map({ max($0, 0) }) else { return precision }
         switch precision {
         case .decimals(let decimals):
-            return .decimals(min(decimals, places))
-        case .fraction(let denominator):
-            return places >= 4 ? precision : .fraction(min(denominator, 1 << places))
+            return .decimals(max(decimals - level, 0))
+        case .fraction(var denominator):
+            for _ in 0..<level where denominator > 1 { denominator /= 2 }
+            return .fraction(denominator)
         }
     }
 
@@ -1500,8 +1502,16 @@ public struct MeasurementEntry: Equatable, Sendable {
     public mutating func evaluate(fallbackUnit: LengthUnit) -> MeasurementResult? {
         guard errorKey == nil else { return nil }
         var calculation = items
-        if !current.isEmpty, let term = committableCurrent {
-            calculation.append(.term(term))
+        if !current.isEmpty {
+            if let term = committableCurrent {
+                calculation.append(.term(term))
+            } else if current.contains(where: \.isNumber) {
+                // A value that cannot be read (`1/0`) is an error, not
+                // something to leave out of the sum.
+                self = MeasurementEntry()
+                errorKey = MeasurementError.invalidInput.messageKey
+                return nil
+            }
         }
         while let last = calculation.last {
             if case .op = last { calculation.removeLast() } else if last == .open { calculation.removeLast() } else { break }
@@ -1541,8 +1551,9 @@ public enum MeasurementPaste {
         localSpellings: String = localized("measure.paste.spellings")
     ) -> [MeasurementItem]? {
         var source = LengthUnit.englishSpellings(in: MeasurementFractionText.plain(text), localSpellings: localSpellings)
-        if let equals = source.firstIndex(of: "=") {
-            source = String(source[..<equals])
+        // A copied operation ends `= 3.17in`, or `≈ 3.17in` when rounded.
+        if let relation = source.firstIndex(where: { $0 == "=" || $0 == "≈" }) {
+            source = String(source[..<relation])
         }
         source = normalizedNumbers(source, numberStyle: numberStyle)
 
@@ -1567,6 +1578,14 @@ public enum MeasurementPaste {
             // written against it.
             if let last = trimmed.last, last == "²" || last == "³" {
                 let power = last == "²" ? 2 : 3
+                // A plain number squared or cubed (`3²`), as the operation
+                // line writes x² on a number.
+                if let plain = MeasurementTerm.parse(canonicalSpacing(String(trimmed.dropLast()))),
+                   plain.isUnitless, plain.explicitTolerance == nil {
+                    items.append(.term(plain.canonicalText))
+                    items.append(.function(power == 2 ? .square : .cube))
+                    return true
+                }
                 guard let parsed = MeasurementTerm.parse(canonicalSpacing(String(trimmed.dropLast()))),
                       parsed.components.count == 1, let unit = parsed.components[0].unit,
                       parsed.explicitTolerance == nil else { return false }
@@ -1613,7 +1632,17 @@ public enum MeasurementPaste {
                 }
             case "÷": op = .divide
             case "/":
-                if previousIsSpace && nextIsSpace { op = .divide } else { term.append(character) }
+                if term.trimmingCharacters(in: .whitespaces) == "1",
+                   index + 1 < characters.count, characters[index + 1] == "(" {
+                    // `1/(4)`: the operation line's 1/x, applied once the
+                    // bracket closes.
+                    term = ""
+                    pendingRoots.append((depth, .reciprocal))
+                } else if previousIsSpace && nextIsSpace {
+                    op = .divide
+                } else {
+                    term.append(character)
+                }
             case "(":
                 guard flushTerm() else { return nil }
                 items.append(.open)
@@ -1705,7 +1734,9 @@ public enum MeasurementPaste {
         while index < characters.count {
             let character = characters[index]
             let previousIsDigit = index > 0 && characters[index - 1].isNumber
-            if grouping.contains(character), previousIsDigit, isThreeDigitGroup(characters, from: index + 1) {
+            if grouping.contains(character), previousIsDigit,
+               isThreeDigitGroup(characters, from: index + 1)
+                || (numberStyle == .indian && isIndianTwoDigitGroup(characters, from: index + 1, grouping: grouping)) {
                 index += 1
                 continue
             }
@@ -1720,6 +1751,14 @@ public enum MeasurementPaste {
             index += 1
         }
         return output
+    }
+
+    /// Indian grouping puts two digits between separators above the
+    /// thousands: the `23` in `1,23,456`.
+    private static func isIndianTwoDigitGroup(_ characters: [Character], from start: Int, grouping: Set<Character>) -> Bool {
+        guard start + 3 <= characters.count,
+              characters[start..<start + 2].allSatisfy(\.isNumber) else { return false }
+        return grouping.contains(characters[start + 2])
     }
 
     private static func isThreeDigitGroup(_ characters: [Character], from start: Int) -> Bool {

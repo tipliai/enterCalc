@@ -12,18 +12,37 @@ public struct HistoryEntry: Identifiable, Equatable {
     public let result: String
     public let displayExpression: String
     public let displayResult: String
+    /// Rounded results this calculation carried on from, without their sign:
+    /// the numbers its operation line marks as repeating (`33.3̅…`).
+    public let repeatingValues: [Decimal]
+    /// A Measure-mode calculation exactly as it was worked out, for recalling
+    /// it: nil for other modes.
+    public let measurement: MeasurementHistoryRecord?
 
     public init(
         expression: String,
         result: String,
         displayExpression: String,
-        displayResult: String
+        displayResult: String,
+        repeatingValues: [Decimal] = [],
+        measurement: MeasurementHistoryRecord? = nil
     ) {
         self.expression = expression
         self.result = result
         self.displayExpression = displayExpression
         self.displayResult = displayResult
+        self.repeatingValues = repeatingValues
+        self.measurement = measurement
     }
+}
+
+/// What recalling a Measure history row needs beyond its text: the items
+/// with any carried result still in its own unit (`2ft`, not `609.6mm`),
+/// the unit plain numbers took, and the rounding level of a rounded row.
+public struct MeasurementHistoryRecord: Equatable, Sendable {
+    public let items: [MeasurementItem]
+    public let fallbackUnit: LengthUnit
+    public let roundingLevel: Int?
 }
 
 public struct MemoryEntry: Identifiable, Equatable {
@@ -149,6 +168,7 @@ public final class CalculatorViewModel: ObservableObject {
         /// it was rather than as a setting made by hand.
         let isRoundingAutomaticForCurrency: Bool
         let isCurrencyRoundingDeclined: Bool
+        let roundedResultValues: [Decimal]
     }
 
     // Published state: what the UI renders. `display` is the large result line,
@@ -757,6 +777,7 @@ public final class CalculatorViewModel: ObservableObject {
 
     private func resetAllStateForClearAll() {
         lastRoundedFormat = nil
+        roundedResultValues = []
         currentInput = "0"
         accumulator = nil
         pendingOperator = nil
@@ -1101,6 +1122,7 @@ public final class CalculatorViewModel: ObservableObject {
                 lastResultSummary = "\(currentToken) ="
             }
             shouldResetInputOnNextDigit = true
+            roundResultToTheCurrencyIfNeeded(currentInput)
             updateDisplay()
         } else {
             accumulator = currentValue
@@ -1108,6 +1130,9 @@ public final class CalculatorViewModel: ObservableObject {
             lastResultSummary = "\(currentToken) ="
             shouldResetInputOnNextDigit = true
             justEvaluated = true
+            // Equals on a lone amount or a function's result (`$12.345 =`,
+            // `√2 =`) finishes it as a calculation would: rounded to cents.
+            roundResultToTheCurrencyIfNeeded(currentInput)
             updateDisplay()
         }
         completeUndoableChange(from: snapshot)
@@ -1552,12 +1577,25 @@ public final class CalculatorViewModel: ObservableObject {
             completeUndoableChange(from: snapshot)
             return
         }
+        // A Basic or Currency row recalled in Measure mode leaves Measure,
+        // without carrying its old result out.
+        if isMeasurementMode {
+            leaveMeasurementState(keepingResult: false)
+        }
         activeCurrencySymbol = explicitCurrencySymbol(in: entry.expression) ?? explicitCurrencySymbol(in: entry.result)
         if let rounded = parseRoundedOperation(entry.expression),
            let recalculated = evaluateExpressionString(rounded.baseExpression) {
             currentInput = recalculated
             shouldPreserveTypedCurrencyInput = false
-            setResultRoundingPrecision(rounded.precision)
+            // An amount comes back rounded to cents as it was, including a
+            // fraction of a cent ($0.005 to $0.01), which a level cannot say.
+            isResultRoundingEnabled = false
+            if activeCurrencySymbol != nil {
+                roundResultToTheCurrencyIfNeeded(currentInput)
+            }
+            if !isResultRoundingEnabled {
+                setResultRoundingPrecision(rounded.precision)
+            }
             lastResultSummary = "\(rounded.baseExpression) ="
         } else {
             currentInput = normalizePastedNumber(entry.result) ?? entry.result
@@ -2571,7 +2609,8 @@ public final class CalculatorViewModel: ObservableObject {
                 expression: boundedExpression,
                 result: boundedResult,
                 displayExpression: boundedDisplayExpression,
-                displayResult: displayResult
+                displayResult: displayResult,
+                repeatingValues: roundedResultValues
             ),
             at: 0
         )
@@ -2686,7 +2725,8 @@ public final class CalculatorViewModel: ObservableObject {
             isMeasurementMode: isMeasurementMode,
             measurement: measurement,
             isRoundingAutomaticForCurrency: isRoundingAutomaticForCurrency,
-            isCurrencyRoundingDeclined: isCurrencyRoundingDeclined
+            isCurrencyRoundingDeclined: isCurrencyRoundingDeclined,
+            roundedResultValues: roundedResultValues
         )
     }
 
@@ -2720,6 +2760,7 @@ public final class CalculatorViewModel: ObservableObject {
         measurement = snapshot.measurement
         isRoundingAutomaticForCurrency = snapshot.isRoundingAutomaticForCurrency
         isCurrencyRoundingDeclined = snapshot.isCurrencyRoundingDeclined
+        roundedResultValues = snapshot.roundedResultValues
         isPendingEntryClearedByClearButton = snapshot.isPendingEntryClearedByClearButton
         shouldPreserveTypedCurrencyInput = snapshot.shouldPreserveTypedCurrencyInput
         resultUsesPercentToken = snapshot.resultUsesPercentToken
@@ -3471,8 +3512,10 @@ public final class CalculatorViewModel: ObservableObject {
         }
     }
 
-    /// Values this model has shown rounded to fit the display, newest last,
-    /// without their sign: the numbers an operation line marks as cut off.
+    /// Results the calculation in progress has shown rounded to fit the
+    /// display, newest last, without their sign: the numbers its operation
+    /// line marks as cut off. A new calculation starts the list again, so a
+    /// typed number that happens to equal an earlier result is not marked.
     private var roundedResultValues: [Decimal] = []
 
     private func noteRoundedResult(_ value: Decimal) {
@@ -3491,6 +3534,15 @@ public final class CalculatorViewModel: ObservableObject {
         guard !isMeasurementMode, !roundedResultValues.isEmpty else { return text }
         return RepeatingDecimalText.marked(text, numberStyle: numberFormatStyle) { value in
             roundedResultValues.contains(value)
+        }
+    }
+
+    /// A history row's operation line, marked from the rounded results that
+    /// calculation itself carried on from.
+    public func presentedHistoryLine(_ text: String, for entry: HistoryEntry) -> String {
+        guard !entry.repeatingValues.isEmpty else { return text }
+        return RepeatingDecimalText.marked(text, numberStyle: numberFormatStyle) { value in
+            entry.repeatingValues.contains(value)
         }
     }
 
@@ -3522,6 +3574,7 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     private func resetStateForNewEntry() {
+        roundedResultValues = []
         accumulator = nil
         pendingOperator = nil
         lastOperator = nil
@@ -3936,7 +3989,9 @@ public final class CalculatorViewModel: ObservableObject {
                 expression: $0.expression,
                 result: $0.result,
                 displayExpression: displayExpression,
-                displayResult: displayResult
+                displayResult: displayResult,
+                repeatingValues: $0.repeatingValues,
+                measurement: $0.measurement
             )
         }
 
@@ -4235,9 +4290,18 @@ public final class CalculatorViewModel: ObservableObject {
         isRoundingAutomaticForCurrency = true
     }
 
+    /// The decimals automatic currency rounding keeps (2 for $, 0 for ¥).
+    /// It rounds to a fixed number of decimals rather than by significant
+    /// digits, so a fraction of a cent rounds too: $0.005 to $0.01.
+    private var automaticCurrencyFractionDigits: Int? {
+        activeCurrencySymbol.map { CurrencyCatalog.fractionDigits(forSymbol: $0) }
+    }
+
     /// The rounding precision (digits dropped from the end) that leaves
-    /// `value` at `fractionDigits` decimals, or nil when it already fits or
-    /// rounding cannot say it (a fraction of a cent rounds to nothing).
+    /// `value` at `fractionDigits` decimals, or nil when it already fits.
+    /// The level is what the rounding control shows; the rounding itself
+    /// keeps `fractionDigits` decimals (see `automaticCurrencyFractionDigits`),
+    /// which also covers a fraction of a cent, where no digit is retained.
     private func currencyRoundingLevels(for value: Decimal, fractionDigits: Int) -> Int? {
         guard value != 0 else { return nil }
         var rounded = Decimal()
@@ -4246,11 +4310,8 @@ public final class CalculatorViewModel: ObservableObject {
         guard rounded != value else { return nil }
         let available = max(1, significantDigitCount(in: decimalNumberString(from: value)))
         let magnitude = Int(floor(log10(abs(NSDecimalNumber(decimal: value).doubleValue))))
-        let retained = fractionDigits + magnitude + 1
-        guard retained >= 1, retained < available else { return nil }
-        let levels = available - retained
-        guard roundedDecimal(from: value, precision: levels) == rounded else { return nil }
-        return levels
+        let retained = max(fractionDigits + magnitude + 1, 1)
+        return normalizedRoundingPrecision(max(available - retained, 1))
     }
 
     /// Decimals a rounded amount keeps at least: the currency's own (cents
@@ -4307,6 +4368,12 @@ public final class CalculatorViewModel: ObservableObject {
     private func roundedDecimal(from value: Decimal, precision: Int) -> Decimal {
         let normalizedPrecision = normalizedRoundingPrecision(precision)
         guard value != 0 else { return 0 }
+        if isRoundingAutomaticForCurrency, let digits = automaticCurrencyFractionDigits {
+            var working = value
+            var rounded = Decimal.zero
+            NSDecimalRound(&rounded, &working, digits, .plain)
+            return rounded
+        }
 
         let availableDigits = max(1, significantDigitCount(in: decimalNumberString(from: value)))
         let effectiveLevels = min(normalizedPrecision, max(availableDigits - 1, 0))
@@ -4930,7 +4997,7 @@ extension CalculatorViewModel {
     private var roundedMeasurementFormatter: MeasurementFormatter {
         var formatter = measurementFormatter
         if isResultRoundingEnabled, measurement.isShowingResult {
-            formatter.roundingPlaces = resultRoundingPrecision
+            formatter.roundingLevel = resultRoundingPrecision
         }
         return formatter
     }
@@ -4944,12 +5011,16 @@ extension CalculatorViewModel {
         let rounded = roundedMeasurementFormatter
         let relation = rounded.isApproximate(result.length, unit: unit) ? " ≈" : " ="
         if history.first?.displayResult == display { return }
+        let record = measurement.evaluatedItems.map {
+            MeasurementHistoryRecord(items: $0, fallbackUnit: measurementFallbackUnit, roundingLevel: resultRoundingPrecision)
+        }
         history.insert(
             HistoryEntry(
                 expression: MeasurementFractionText.plain(unrounded),
                 result: display,
                 displayExpression: MeasurementFractionText.small(unrounded) + relation,
-                displayResult: display
+                displayResult: display,
+                measurement: record
             ),
             at: 0
         )
@@ -5196,7 +5267,8 @@ extension CalculatorViewModel {
                         resultUnit: unit,
                         defaultUnit: result.firstUnit ?? measurementFallbackUnit
                     )) + (measurementFormatter.isApproximate(result.length, unit: unit) ? " ≈" : ""),
-                    displayResult: display
+                    displayResult: display,
+                    measurement: MeasurementHistoryRecord(items: items, fallbackUnit: measurementFallbackUnit, roundingLevel: nil)
                 ),
                 at: 0
             )
@@ -5246,14 +5318,31 @@ extension CalculatorViewModel {
     /// Recalls a Measure-mode history entry by working it out again, so it
     /// comes back with its units and ±. Returns false for other entries.
     func reuseMeasurement(_ entry: HistoryEntry) -> Bool {
-        guard let items = MeasurementPaste.items(from: entry.expression, numberStyle: .western),
-              MeasurementCalculation.firstUnit(in: items) != nil else { return false }
+        let items: [MeasurementItem]
+        var fallbackUnit = measurementFallbackUnit
+        if let record = entry.measurement {
+            // Exactly as it was worked out, so a carried `2ft` stays in feet
+            // and a calculation with no unit at all still comes back.
+            items = record.items
+            fallbackUnit = record.fallbackUnit
+        } else if let parsed = MeasurementPaste.items(from: entry.expression, numberStyle: .western),
+                  MeasurementCalculation.firstUnit(in: parsed) != nil {
+            items = parsed
+        } else {
+            return false
+        }
         if !isMeasurementMode {
             enterMeasurementState()
         }
         measurement.clearAll()
         measurement.load(items)
-        measurement.evaluate(fallbackUnit: measurementFallbackUnit)
+        measurement.evaluate(fallbackUnit: fallbackUnit)
+        if let level = entry.measurement?.roundingLevel {
+            resultRoundingPrecision = normalizedRoundingPrecision(level)
+            isResultRoundingEnabled = true
+        } else {
+            isResultRoundingEnabled = false
+        }
         updateMeasurementDisplay()
         return true
     }

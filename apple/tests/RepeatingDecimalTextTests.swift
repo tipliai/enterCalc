@@ -96,4 +96,36 @@ final class RepeatingDecimalTextTests: XCTestCase {
         XCTAssertEqual(viewModel.display, "$100")
         XCTAssertEqual(viewModel.presentedOperationLine(viewModel.expressionDisplay), "33.3\(bar)… × 3 =")
     }
+
+    // A typed number is never marked, even one equal to an earlier result.
+    func testATypedNumberEqualToAnEarlierResultIsNotMarked() {
+        let viewModel = CalculatorViewModel()
+        for key in "100" { viewModel.inputDigit(String(key)) }
+        viewModel.setOperator(.divide)
+        viewModel.inputDigit("3")
+        viewModel.evaluate()
+        viewModel.clearAll()
+        for key in "33" { viewModel.inputDigit(String(key)) }
+        viewModel.inputDecimal()
+        for key in "33333333333333" { viewModel.inputDigit(String(key)) }
+        viewModel.setOperator(.multiply)
+        viewModel.inputDigit("3")
+        XCTAssertFalse(viewModel.presentedOperationLine(viewModel.expressionDisplay).contains("…"))
+    }
+
+    // A history row keeps its own marks after the next calculation starts.
+    func testAHistoryRowKeepsItsBar() throws {
+        let viewModel = CalculatorViewModel()
+        viewModel.inputDigit("1")
+        viewModel.setOperator(.divide)
+        viewModel.inputDigit("3")
+        viewModel.evaluate()
+        viewModel.setOperator(.multiply)
+        viewModel.inputDigit("3")
+        viewModel.evaluate()
+        let row = try XCTUnwrap(viewModel.history.first)
+        viewModel.clearAll()
+        let line = viewModel.presentedHistoryLine(row.displayExpression, for: row)
+        XCTAssertTrue(line.contains("…"), line)
+    }
 }

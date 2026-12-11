@@ -671,3 +671,51 @@ final class CurrencyModeTests: XCTestCase {
         XCTAssertNotEqual(CalculatorViewModel.cubeRoot(of: Decimal(string: "27.000000001")!), 3)
     }
 }
+
+// Fixes from the review of #188.
+final class CurrencyRoundingReviewTests: XCTestCase {
+    private func type(_ text: String, into viewModel: CalculatorViewModel) {
+        for character in text {
+            switch character {
+            case ".": viewModel.inputDecimal()
+            case ":": viewModel.setOperator(.divide)
+            case "=": viewModel.evaluate()
+            default: viewModel.inputDigit(String(character))
+            }
+        }
+    }
+
+    func testEqualsOnALoneAmountRoundsToCents() {
+        let viewModel = CalculatorViewModel()
+        viewModel.inputCurrencySymbol("$")
+        type("12.345=", into: viewModel)
+        XCTAssertEqual(viewModel.display, "$12.35")
+    }
+
+    func testEqualsAfterASquareRootRoundsToCents() {
+        let viewModel = CalculatorViewModel()
+        viewModel.inputCurrencySymbol("$")
+        type("2", into: viewModel)
+        viewModel.squareRoot()
+        type("=", into: viewModel)
+        XCTAssertEqual(viewModel.display, "$1.41")
+    }
+
+    func testAFractionOfACentRounds() {
+        let half = CalculatorViewModel()
+        half.inputCurrencySymbol("$")
+        type("1:200=", into: half)
+        XCTAssertEqual(half.display, "$0.01")
+
+        // Recalling it rounds it again.
+        let row = half.history.first!
+        half.clearAll()
+        half.reuse(row)
+        XCTAssertEqual(half.display, "$0.01")
+
+        let tenth = CalculatorViewModel()
+        tenth.inputCurrencySymbol("$")
+        type("1:1000=", into: tenth)
+        XCTAssertEqual(tenth.display, "$0.00")
+    }
+}

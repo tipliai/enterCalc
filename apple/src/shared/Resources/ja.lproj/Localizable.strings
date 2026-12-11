@@ -193,10 +193,10 @@
 "measure.symbol.foot" = "′";
 "measure.symbol.inch" = "″";
 "measure.paste.spellings" = "インチ=in, フィート=ft, ヤード=yd, マイル=mi, メートル=m, センチ=cm, センチメートル=cm, ミリ=mm, ミリメートル=mm, キロ=km, キロメートル=km";
-"measure.key.inch" = "インチ";
-"measure.key.foot" = "フィート";
-"measure.key.yard" = "ヤード";
-"measure.key.mile" = "マイル";
+"measure.key.inch" = "in";
+"measure.key.foot" = "ft";
+"measure.key.yard" = "yd";
+"measure.key.mile" = "mi";
 "error.measure.units" = "この単位では計算できません";
 "error.measure.divideByLength" = "長さでは割れません";
 "error.measure.currency" = "金額と長さは一緒に計算できません";

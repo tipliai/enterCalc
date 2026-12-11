@@ -669,9 +669,11 @@ final class MeasurementModeTests: XCTestCase {
         XCTAssertTrue(viewModel.expressionDisplay.hasSuffix("≈"))
         XCTAssertEqual(viewModel.history.first?.displayResult, "2.5ft")
 
-        // Rounding can only make the result coarser than the precision.
+        // Each level drops one more digit, as in Basic, down to whole units.
+        viewModel.setResultRoundingPrecision(2)
+        XCTAssertEqual(viewModel.display, "3ft")
         viewModel.setResultRoundingPrecision(6)
-        XCTAssertEqual(viewModel.display, "2.54ft")
+        XCTAssertEqual(viewModel.display, "3ft")
 
         viewModel.removeResultRounding()
         XCTAssertEqual(viewModel.display, "2.54ft")
@@ -688,7 +690,8 @@ final class MeasurementModeTests: XCTestCase {
 
         viewModel.setResultRoundingPrecision(2)
         XCTAssertEqual(MeasurementFractionText.plain(viewModel.display), "6 3/4in")
-        viewModel.setResultRoundingPrecision(0)
+        // Four levels from sixteenths is whole inches.
+        viewModel.setResultRoundingPrecision(4)
         XCTAssertEqual(viewModel.display, "7in")
 
         // New input clears the rounding, as in Basic.
@@ -881,5 +884,117 @@ final class MeasurementLocalUnitTests: XCTestCase {
                 XCTAssertNotNil(LengthUnit.parse(symbol), "\(language): \(pair)")
             }
         }
+    }
+}
+
+// Fixes from the review of #188.
+final class MeasurementReviewTests: XCTestCase {
+    private func makeViewModel() -> CalculatorViewModel {
+        let viewModel = CalculatorViewModel()
+        viewModel.measurementFallbackUnit = .inch
+        return viewModel
+    }
+
+    private func type(_ text: String, into viewModel: CalculatorViewModel) {
+        for character in text {
+            switch character {
+            case "0"..."9": viewModel.inputDigit(String(character))
+            case ".": viewModel.inputDecimal()
+            case " ": viewModel.inputMeasurementSpace()
+            case "/": viewModel.inputMeasurementFractionBar()
+            case "+": viewModel.setOperator(.add)
+            case ":": viewModel.setOperator(.divide)
+            case "=": viewModel.evaluate()
+            case "'": viewModel.inputMeasurementUnit(.foot)
+            case "\"": viewModel.inputMeasurementUnit(.inch)
+            default: viewModel.inputMeasurementUnitLetter(character)
+            }
+        }
+    }
+
+    func testRecallingABasicRowLeavesMeasure() throws {
+        let viewModel = makeViewModel()
+        type("2+3=", into: viewModel)
+        let basicRow = try XCTUnwrap(viewModel.history.first)
+        viewModel.setMeasurementMode(true)
+        type("4\"=", into: viewModel)
+        viewModel.reuse(basicRow)
+        XCTAssertFalse(viewModel.isMeasurementMode)
+        XCTAssertEqual(viewModel.display, "5")
+    }
+
+    func testWholeInchesAreOneRoundingLevelAwayFromHalves() {
+        let viewModel = makeViewModel()
+        var settings = viewModel.measurementSettings
+        settings.usesFractions = true
+        viewModel.setMeasurementSettings(settings)
+        viewModel.setMeasurementMode(true)
+        type("6 3/8\"=", into: viewModel)
+        viewModel.setResultRoundingPrecision(1)
+        XCTAssertEqual(MeasurementFractionText.plain(viewModel.display), "6 3/8in")
+        viewModel.setResultRoundingPrecision(4)
+        XCTAssertEqual(viewModel.display, "6in")
+    }
+
+    func testRecallingARoundedRowKeepsTheRounding() throws {
+        let viewModel = makeViewModel()
+        viewModel.setMeasurementMode(true)
+        type("5.13mm=", into: viewModel)
+        viewModel.beginResultRounding()
+        viewModel.setResultRoundingPrecision(1)
+        viewModel.commitResultRoundingInteraction()
+        XCTAssertEqual(viewModel.display, "5.1mm")
+        let roundedRow = try XCTUnwrap(viewModel.history.first)
+        viewModel.clearAll()
+        viewModel.reuse(roundedRow)
+        XCTAssertEqual(viewModel.display, "5.1mm")
+    }
+
+    func testRecallKeepsTheUnitACarriedResultGavePlainNumbers() throws {
+        let viewModel = makeViewModel()
+        viewModel.setMeasurementMode(true)
+        type("2'=", into: viewModel)
+        type("+1=", into: viewModel)
+        XCTAssertEqual(viewModel.display, "3.00ft")
+        let row = try XCTUnwrap(viewModel.history.first)
+        viewModel.clearAll()
+        viewModel.reuse(row)
+        XCTAssertEqual(viewModel.display, "3.00ft")
+    }
+
+    func testRecallingACalculationWithNoUnitStaysInMeasure() throws {
+        let viewModel = makeViewModel()
+        viewModel.setMeasurementMode(true)
+        type("2+3=", into: viewModel)
+        let row = try XCTUnwrap(viewModel.history.first)
+        viewModel.setMeasurementMode(false)
+        viewModel.clearAll()
+        viewModel.reuse(row)
+        XCTAssertTrue(viewModel.isMeasurementMode)
+        XCTAssertEqual(viewModel.display, "5.00in")
+    }
+
+    func testAValueThatCannotBeReadIsAnError() {
+        let viewModel = makeViewModel()
+        viewModel.setMeasurementMode(true)
+        type("5\"+1/0=", into: viewModel)
+        XCTAssertEqual(viewModel.display, localized("error.invalidInput"))
+    }
+
+    private func pasted(_ text: String, numberStyle: NumberFormatStyle = .western) -> String? {
+        guard let items = MeasurementPaste.items(from: text, numberStyle: numberStyle, localSpellings: "") else { return nil }
+        var entry = MeasurementEntry()
+        entry.load(items)
+        guard let result = entry.evaluate(fallbackUnit: .inch) else { return nil }
+        let formatter = MeasurementFormatter(settings: MeasurementDisplaySettings(), numberStyle: numberStyle)
+        return formatter.resultText(result.length, unit: .unit(result.firstUnit ?? .inch))
+    }
+
+    func testCopiedOperationsPasteBack() {
+        XCTAssertNotNil(pasted("1in + 55mm ≈ 3.17in"), "a rounded operation ends in ≈")
+        XCTAssertEqual(pasted("1/(4) × 10ft = 2.50ft"), "2.50ft")
+        XCTAssertEqual(pasted("3² × 2ft"), "18.00ft")
+        XCTAssertEqual(pasted("3m² ÷ 1m"), "3.00m", "a unit's exponent is still an area")
+        XCTAssertEqual(pasted("1,23,456.00mm", numberStyle: .indian), "1,23,456.00mm")
     }
 }

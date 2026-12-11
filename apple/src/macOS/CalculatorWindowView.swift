@@ -290,7 +290,7 @@ struct CalculatorWindowView: View {
                         onCopyOperation: { entry in copyHistoryEntryOperationToPasteboard(entry) },
                         palette: palette,
                         textScale: effectiveHistoryTextScale,
-                        presentLine: { [viewModel] in viewModel.presentedOperationLine($0) }
+                        presentLine: { [viewModel] in viewModel.presentedHistoryLine($1, for: $0) }
                     )
                     .frame(width: historyPanelWidth)
                     // Behind the Edit Action chooser, out of reach like the
@@ -1575,7 +1575,7 @@ struct CalculatorWindowView: View {
                                 onCopyOperation: {
                                     copyHistoryEntryOperationToPasteboard(entry)
                                 },
-                                presentLine: { viewModel.presentedOperationLine($0) }
+                                presentLine: { viewModel.presentedHistoryLine($1, for: $0) }
                             )
                         }
                     }
@@ -3401,7 +3401,7 @@ private struct HistoryPanel: View {
     let palette: Palette
     let textScale: CGFloat
     /// The operation line as drawn: repeating results marked (`33.3̅…`).
-    let presentLine: (String) -> String
+    let presentLine: (HistoryEntry, String) -> String
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.macLocalizationBundle) private var localizationBundle
     @State private var hoverState: Bool = false
@@ -3510,7 +3510,7 @@ private struct HistoryEntryRow: View {
     let onSelect: () -> Void
     let onCopyOperation: () -> Void
     /// The operation line as drawn: repeating results marked (`33.3̅…`).
-    var presentLine: (String) -> String = { $0 }
+    var presentLine: (HistoryEntry, String) -> String = { $1 }
     @Environment(\.macLocalizationBundle) private var localizationBundle
     @State private var isHovering: Bool = false
 
@@ -3521,7 +3521,7 @@ private struct HistoryEntryRow: View {
         VStack(alignment: .trailing, spacing: 3) {
             let styled = DisplayRichText.looksLikeMeasurement(entry.displayResult)
             DisplayRichText.text(
-                presentLine("\(entry.displayExpression)\(entry.displayExpression.contains("≈") ? "" : " =")"),
+                presentLine(entry, "\(entry.displayExpression)\(entry.displayExpression.contains("≈") ? "" : " =")"),
                 styled: styled,
                 fontSize: expressionFontSize,
                 unitScale: DisplayRichText.operationUnitScale

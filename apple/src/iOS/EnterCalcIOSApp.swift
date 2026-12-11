@@ -2193,7 +2193,7 @@ private extension EnterCalcIOSView {
                         onDismiss: { dismissHistoryOverlay() },
                         onCopyEntry: { entry in copyHistoryEntryResultToPasteboard(entry, from: activeScreen.viewModel) },
                         onCopyOperationEntry: { entry in copyHistoryEntryOperationToPasteboard(entry, from: activeScreen.viewModel) },
-                        presentLine: { [viewModel = activeScreen.viewModel] in viewModel.presentedOperationLine($0) }
+                        presentLine: { [viewModel = activeScreen.viewModel] in viewModel.presentedHistoryLine($1, for: $0) }
                     )
                     .accessibilityPane(
                         title: localized("a11y.pane.history"),
@@ -3729,7 +3729,7 @@ private extension EnterCalcIOSView {
             onDismiss: { toggleOverlay(.history) },
             onCopyEntry: { entry in copyHistoryEntryResultToPasteboard(entry, from: screen.viewModel) },
             onCopyOperationEntry: { entry in copyHistoryEntryOperationToPasteboard(entry, from: screen.viewModel) },
-            presentLine: { [viewModel = screen.viewModel] in viewModel.presentedOperationLine($0) }
+            presentLine: { [viewModel = screen.viewModel] in viewModel.presentedHistoryLine($1, for: $0) }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -5990,7 +5990,7 @@ private struct IOSHistoryPanel: View {
     let onCopyEntry: (HistoryEntry) -> Void
     let onCopyOperationEntry: (HistoryEntry) -> Void
     /// The operation line as drawn: repeating results marked (`33.3̅…`).
-    let presentLine: (String) -> String
+    let presentLine: (HistoryEntry, String) -> String
     @Environment(\.colorScheme) private var colorScheme
     // Body's default point size, not 1.0: see displayDynamicTypePointSize.
     @ScaledMetric(relativeTo: .body) private var historyDynamicTypePointSize: CGFloat = 17
@@ -6021,7 +6021,7 @@ private struct IOSHistoryPanel: View {
         onDismiss: @escaping () -> Void,
         onCopyEntry: @escaping (HistoryEntry) -> Void,
         onCopyOperationEntry: @escaping (HistoryEntry) -> Void,
-        presentLine: @escaping (String) -> String = { $0 }
+        presentLine: @escaping (HistoryEntry, String) -> String = { $1 }
     ) {
         self.entries = entries
         self.palette = palette
@@ -6155,7 +6155,7 @@ private struct IOSHistoryPanel: View {
                                             : entry.displayExpression + " ="
                                         // Wraps only between terms, as the display does:
                                         // never inside a number or before a lone "=".
-                                        let lineText = DisplayTextSizing.operationLineText(presentLine(expression))
+                                        let lineText = DisplayTextSizing.operationLineText(presentLine(entry, expression))
                                         let historyStyled = DisplayRichText.looksLikeMeasurement(entry.displayResult)
                                         DisplayRichText.text(
                                             lineText,
