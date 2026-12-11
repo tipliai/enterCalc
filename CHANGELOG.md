@@ -7,7 +7,6 @@
 - New cube and cube root keys.
 - Currency amounts now round to cents automatically.
 - Repeating decimals in a calculation and in history are marked with a bar.
-- Copied calculations paste back into the calculator.
 - macOS panes, sliders and switches now match iPhone and iPad.
 
 ## 1.2.1 - Unreleased
