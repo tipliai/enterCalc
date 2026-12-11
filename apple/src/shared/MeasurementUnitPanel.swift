@@ -75,20 +75,50 @@ public struct MeasurementUnitPanel: View {
                 // Always laid out, so the pane keeps its height as the unit
                 // changes; it fades in for inches and feet, which can be
                 // written as fractions, and out for the rest.
-                Toggle(isOn: Binding(
-                    get: { settings.usesFractions },
-                    set: { isOn in update { $0.usesFractions = isOn } }
-                )) {
-                    Text(localized("measure.fractions"))
-                        .paneFont(size: 13, weight: .medium)
-                        .foregroundStyle(palette.textPrimary)
-                }
-                .tint(palette.sliderTint)
-                .modeControl(visible: unit.supportsFractions && power == 1)
+                fractionsToggle
+                    .modeControl(visible: unit.supportsFractions && power == 1)
 
                 precisionSlider
             }
         }
+    }
+
+    private var fractionsBinding: Binding<Bool> {
+        Binding(
+            get: { settings.usesFractions },
+            set: { isOn in update { $0.usesFractions = isOn } }
+        )
+    }
+
+    private var fractionsLabel: some View {
+        Text(localized("measure.fractions"))
+            .paneFont(size: 13, weight: .medium)
+            .foregroundStyle(palette.textPrimary)
+    }
+
+    /// A switch with the label at the leading edge and the switch at the
+    /// trailing edge on both platforms; the Mac would otherwise draw a
+    /// checkbox. On the Mac the visible text is hidden from VoiceOver, which
+    /// reads it once as the switch's own label ("Fractions, on, switch"), and
+    /// clicking it flips the switch as a checkbox's label would. The switch
+    /// takes keyboard focus and Space like any Mac control.
+    @ViewBuilder private var fractionsToggle: some View {
+        #if os(macOS)
+        HStack {
+            fractionsLabel
+                .accessibilityHidden(true)
+                .contentShape(Rectangle())
+                .onTapGesture { fractionsBinding.wrappedValue.toggle() }
+            Spacer(minLength: 8)
+            Toggle(isOn: fractionsBinding) { fractionsLabel }
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .tint(palette.sliderTint)
+        }
+        #else
+        Toggle(isOn: fractionsBinding) { fractionsLabel }
+            .tint(palette.sliderTint)
+        #endif
     }
 
     // MARK: Unit choice
@@ -125,22 +155,33 @@ public struct MeasurementUnitPanel: View {
             }
             .accessibilityHidden(true)
 
-            Slider(
-                value: Binding(
-                    get: { Double(sliderIndex) },
-                    set: { newValue in
-                        let index = Int(newValue.rounded())
-                        guard index != sliderIndex else { return }
-                        update { $0.setPrecision(stops[min(max(index, 0), stops.count - 1)]) }
-                    }
-                ),
-                in: 0...Double(stops.count - 1),
-                step: 1
-            )
+            precisionStopSlider
             .tint(palette.sliderTint)
             .accessibilityLabel(Text(localized("measure.precision")))
             .accessibilityValue(Text(precisionLabel(at: sliderIndex, forSpeech: true)))
         }
+    }
+
+    private var precisionValue: Binding<Double> {
+        Binding(
+            get: { Double(sliderIndex) },
+            set: { newValue in
+                let index = Int(newValue.rounded())
+                guard index != sliderIndex else { return }
+                update { $0.setPrecision(stops[min(max(index, 0), stops.count - 1)], for: unit.baseUnit) }
+            }
+        )
+    }
+
+    /// The binding snaps to whole stops. On the Mac a `step` would draw a
+    /// tick under every stop, which the iPhone slider and the Mac rounding
+    /// slider do not show.
+    @ViewBuilder private var precisionStopSlider: some View {
+        #if os(macOS)
+        Slider(value: precisionValue, in: 0...Double(stops.count - 1))
+        #else
+        Slider(value: precisionValue, in: 0...Double(stops.count - 1), step: 1)
+        #endif
     }
 
     /// `0.01 in`, `1/16 in`, `1 mm`; `1/16″` where the language draws

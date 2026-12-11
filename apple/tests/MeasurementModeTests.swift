@@ -209,7 +209,7 @@ final class MeasurementModeTests: XCTestCase {
         viewModel.setMeasurementSettings(settings)
         XCTAssertEqual(viewModel.display, "833.56ft²")
         settings.outputUnit = .unit(.mile)
-        settings.setPrecision(.decimals(4))
+        settings.setPrecision(.decimals(4), for: .mile)
         viewModel.setMeasurementSettings(settings)
         XCTAssertEqual(viewModel.display, "0.0000mi²")
     }
@@ -705,14 +705,14 @@ final class MeasurementModeTests: XCTestCase {
         for style in [NumberFormatStyle.european, .french, .indian, .swiss] {
             XCTAssertFalse(MeasurementDisplaySettings.defaults(for: style).usesFractions, "\(style)")
         }
-        XCTAssertEqual(MeasurementDisplaySettings.defaults(for: .european).fractionDenominator, 16)
+        XCTAssertEqual(MeasurementDisplaySettings.defaults(for: .european).fractionDenominator(for: .inch), 16)
     }
 
     func testMeasureSettingsRoundTripAndKeepTheUsersFractionsChoice() {
         var settings = MeasurementDisplaySettings.defaults(for: .western)
         settings.outputUnit = .unit(.millimetre)
-        settings.decimalPlaces = 3
-        settings.fractionDenominator = 32
+        settings.setPrecision(.decimals(3), for: .millimetre)
+        settings.setPrecision(.fraction(32), for: .inch)
         let reloaded = MeasurementDisplaySettings(serialized: settings.serialized, numberStyle: .western)
         XCTAssertEqual(reloaded, settings)
         // Untouched, the Fractions switch follows the number format.
@@ -772,17 +772,17 @@ final class MeasurementModeTests: XCTestCase {
     func testAKeyThatChangesNothingKeepsRounding() {
         let viewModel = makeViewModel()
         viewModel.setMeasurementMode(true)
-        type("10mm:3=", into: viewModel)
+        type("10m:3=", into: viewModel)
         viewModel.beginResultRounding()
         viewModel.setResultRoundingPrecision(1)
         viewModel.commitResultRoundingInteraction()
-        XCTAssertEqual(viewModel.display, "3.3mm")
+        XCTAssertEqual(viewModel.display, "3.3m")
         XCTAssertTrue(viewModel.handleMeasurementKey(" "))
         XCTAssertFalse(viewModel.handleMeasurementKey("q"))
-        XCTAssertEqual(viewModel.display, "3.3mm")
+        XCTAssertEqual(viewModel.display, "3.3m")
         XCTAssertTrue(viewModel.isResultRoundingEnabled)
         viewModel.undo()
-        XCTAssertEqual(viewModel.display, "3.33mm", "the space and the q were not undo steps")
+        XCTAssertEqual(viewModel.display, "3.33m", "the space and the q were not undo steps")
     }
 
     func testALetterThatIsNoUnitKeepsTheDecimalPoint() {
@@ -939,15 +939,15 @@ final class MeasurementReviewTests: XCTestCase {
     func testRecallingARoundedRowKeepsTheRounding() throws {
         let viewModel = makeViewModel()
         viewModel.setMeasurementMode(true)
-        type("5.13mm=", into: viewModel)
+        type("5.13m=", into: viewModel)
         viewModel.beginResultRounding()
         viewModel.setResultRoundingPrecision(1)
         viewModel.commitResultRoundingInteraction()
-        XCTAssertEqual(viewModel.display, "5.1mm")
+        XCTAssertEqual(viewModel.display, "5.1m")
         let roundedRow = try XCTUnwrap(viewModel.history.first)
         viewModel.clearAll()
         viewModel.reuse(roundedRow)
-        XCTAssertEqual(viewModel.display, "5.1mm")
+        XCTAssertEqual(viewModel.display, "5.1m")
     }
 
     func testRecallKeepsTheUnitACarriedResultGavePlainNumbers() throws {
@@ -996,5 +996,56 @@ final class MeasurementReviewTests: XCTestCase {
         XCTAssertEqual(pasted("3² × 2ft"), "18.00ft")
         XCTAssertEqual(pasted("3m² ÷ 1m"), "3.00m", "a unit's exponent is still an area")
         XCTAssertEqual(pasted("1,23,456.00mm", numberStyle: .indian), "1,23,456.00mm")
+    }
+}
+
+// Each unit keeps its own precision, starting from a default that suits it.
+final class MeasurementUnitPrecisionTests: XCTestCase {
+    func testUnitsStartAtHundredthsAndInchesAndFeetAtTheirFractions() {
+        let settings = MeasurementDisplaySettings.default
+        for unit in LengthUnit.allCases {
+            XCTAssertEqual(settings.decimalPlaces(for: unit), 2, unit.rawValue)
+        }
+        XCTAssertEqual(settings.fractionDenominator(for: .inch), 16)
+        XCTAssertEqual(settings.fractionDenominator(for: .foot), 4)
+    }
+
+    func testChangingOneUnitLeavesTheOthers() {
+        var settings = MeasurementDisplaySettings.default
+        settings.setPrecision(.decimals(0), for: .centimetre)
+        XCTAssertEqual(settings.decimalPlaces(for: .centimetre), 0)
+        XCTAssertEqual(settings.decimalPlaces(for: .mile), 2)
+        XCTAssertEqual(settings.precision(for: .unit(.mile)), .decimals(2))
+    }
+
+    func testOnlyChangedUnitsAreStored() {
+        var settings = MeasurementDisplaySettings.default
+        XCTAssertEqual(settings.serialized, "")
+        settings.setPrecision(.decimals(4), for: .kilometre)
+        XCTAssertEqual(settings.serialized, "dp.kilometre=4")
+        let reloaded = MeasurementDisplaySettings(serialized: settings.serialized, numberStyle: .european)
+        XCTAssertEqual(reloaded.decimalPlaces(for: .kilometre), 4)
+        XCTAssertEqual(reloaded.decimalPlaces(for: .metre), 2)
+    }
+
+    func testEachCalculatorKeepsItsOwnPrecision() {
+        let first = CalculatorViewModel()
+        let second = CalculatorViewModel()
+        var settings = first.measurementSettings
+        settings.setPrecision(.decimals(0), for: .centimetre)
+        first.setMeasurementSettings(settings)
+        XCTAssertEqual(first.measurementSettings.decimalPlaces(for: .centimetre), 0)
+        XCTAssertEqual(second.measurementSettings.decimalPlaces(for: .centimetre), 2)
+    }
+}
+
+final class MeasurementFootFractionTests: XCTestCase {
+    func testFeetStartAtQuarterInchesAndInchesAtSixteenths() {
+        var settings = MeasurementDisplaySettings.default
+        settings.usesFractions = true
+        let formatter = MeasurementFormatter(settings: settings, numberStyle: .western)
+        let length = MeasuredLength(millimetres: Decimal(string: "742.95")! + Decimal(string: "1.5875")!) // 2 ft 5 5/16 in
+        XCTAssertEqual(MeasurementFractionText.plain(formatter.resultText(length, unit: .unit(.foot))), "2ft 5 1/4in")
+        XCTAssertEqual(MeasurementFractionText.plain(formatter.resultText(length, unit: .unit(.inch))), "29 5/16in")
     }
 }

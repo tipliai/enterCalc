@@ -176,7 +176,8 @@ final class MeasurementEngineTests: XCTestCase {
         let result = try evaluate(issueExampleWithTolerances).get()
         var settings = MeasurementDisplaySettings.default
         settings.usesFractions = true
-        settings.fractionDenominator = 16
+        settings.setPrecision(.fraction(16), for: .inch)
+        settings.setPrecision(.fraction(16), for: .foot)
         let formatter = MeasurementFormatter(settings: settings, numberStyle: .western)
         // 28.7904 in is nearest 28 13/16.
         XCTAssertEqual(formatter.resultText(result.length, unit: .unit(.inch)), "28 13/16in")
@@ -190,7 +191,8 @@ final class MeasurementEngineTests: XCTestCase {
             .resultText(length, unit: .unit(.foot)), "2.44ft")
 
         settings.usesFractions = true
-        settings.fractionDenominator = 16
+        settings.setPrecision(.fraction(16), for: .inch)
+        settings.setPrecision(.fraction(16), for: .foot)
         XCTAssertEqual(settings.toleranceUnit(for: .unit(.foot)), .inch)
         XCTAssertEqual(MeasurementFormatter(settings: settings, numberStyle: .western)
             .resultText(length, unit: .unit(.foot)), "2ft 5 1/4in")
@@ -202,7 +204,7 @@ final class MeasurementEngineTests: XCTestCase {
     func testFeetAndInchesCarriesARoundedTwelveInches() {
         var settings = MeasurementDisplaySettings.default
         settings.usesFractions = true
-        settings.fractionDenominator = 2
+        settings.setPrecision(.fraction(2), for: .foot)
         let formatter = MeasurementFormatter(settings: settings, numberStyle: .western)
         // 11.9 in rounds to 12 in, which is a whole foot.
         let length = MeasuredLength(millimetres: decimal("302.26"))

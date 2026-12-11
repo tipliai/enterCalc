@@ -1332,15 +1332,38 @@ struct CalculatorWindowView: View {
         }
     }
 
+    /// The key height for the keypad. Basic keeps the sizing it always had;
+    /// Measure's unit row (#139) takes its height and spacing out of the
+    /// keys, so the keypad ends where Basic's does instead of pushing into
+    /// the bottom padding. Small rows are a third of a key, at least 16 pt.
+    static func keypadCellHeight(availableHeight: CGFloat, spacing: CGFloat, showsUnitRow: Bool) -> CGFloat {
+        let basicRows: CGFloat = 5 + 1 / 3.0
+        let basicCell = (availableHeight - spacing * (basicRows - 1)) / basicRows
+        guard showsUnitRow else { return basicCell }
+
+        // Height the Basic stack actually lays out: five keys, one small row,
+        // four gaps between keys, and the small row's gap and bottom padding.
+        func stackHeight(cell: CGFloat, smallRows: CGFloat) -> CGFloat {
+            5 * cell + smallRows * max(16, cell / 3) + spacing * (4 + 2 + (smallRows - 1))
+        }
+        let target = stackHeight(cell: basicCell, smallRows: 1)
+        let fixedSpacing = spacing * 7
+        let proportional = (target - fixedSpacing) / (5 + 2 / 3.0)
+        if proportional / 3 >= 16 { return max(0, proportional) }
+        return max(0, (target - fixedSpacing - 2 * 16) / 5)
+    }
+
     private var keypadGrid: some View {
         GeometryReader { geo in
             // Five key rows plus the action row at a third of a key's height,
             // and Measure mode's unit row (#139) the same height again.
-            let compactRowCount: CGFloat = viewModel.isMeasurementMode ? 2 : 1
-            let rows: CGFloat = 5 + compactRowCount / 3.0
             let spacing: CGFloat = 4
-            let availableHeight = max(geo.size.height, spacing * 5 + rows)
-            let cellHeight = (availableHeight - spacing * (rows - 1 + (compactRowCount - 1) * 2 / 3)) / rows
+            let availableHeight = max(geo.size.height, spacing * 5 + 5 + 1 / 3.0)
+            let cellHeight = Self.keypadCellHeight(
+                availableHeight: availableHeight,
+                spacing: spacing,
+                showsUnitRow: viewModel.isMeasurementMode
+            )
             let buttons = basicKeypadButtons()
             let compactActionHeight = max(16, cellHeight / 3)
             let compactButtons = compactActionRowButtons()
@@ -3978,11 +4001,11 @@ private struct MacRoundingPanel: View {
             }
             .frame(height: PaneTextScale.grown(26, by: textScale))
         }
-        // Content lines up with the keypad: 8pt in from the window's sides and
-        // 10pt up from its bottom, the same as the VAT and Tip panes.
-        .padding(.horizontal, 8)
-        .padding(.top, 0)
-        .padding(.bottom, 10)
+        // The iOS panes' inner padding, the same as the VAT, Tip and UNIT
+        // panes (CurrencyToolChrome).
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity, alignment: .top)
         .fixedSize(horizontal: false, vertical: true)
         // The background and the reach to the window's edges are drawn by

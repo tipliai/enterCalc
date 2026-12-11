@@ -31,16 +31,11 @@ struct CurrencyToolChrome<Content: View>: View {
             header
             content
         }
-        #if os(macOS)
-        // Content lines up with the keypad: 8pt in from the window's sides and
-        // 10pt up from its bottom, the same as the rounding pane.
-        .padding(.horizontal, 8)
-        .padding(.bottom, 10)
-        #else
+        // The same inner padding on the Mac and iOS, and as the Mac rounding
+        // pane.
         .padding(.horizontal, 16)
         .padding(.bottom, 16)
         .padding(.top, 4)
-        #endif
     }
 
     /// Laid out like the rounding pane's header: the title centred in the
@@ -852,18 +847,7 @@ private struct TipRateSlider: View {
 
     var body: some View {
         VStack(spacing: 4) {
-            Slider(
-                value: Binding(
-                    get: { min(max(NSDecimalNumber(decimal: rate).doubleValue, Self.range.lowerBound), Self.range.upperBound) },
-                    set: { newValue in
-                        let snapped = (newValue / Self.step).rounded() * Self.step
-                        let whole = Decimal(Int(min(max(snapped, Self.range.lowerBound), Self.range.upperBound)))
-                        if whole != rate { onChange(whole) }
-                    }
-                ),
-                in: Self.range,
-                step: Self.step
-            )
+            rateSlider
             .tint(palette.sliderTint)
             .accessibilityLabel(Text(label))
             // The rate and what it comes to, read on every step (#145).
@@ -902,6 +886,27 @@ private struct TipRateSlider: View {
             .frame(height: markerRowHeight)
             .accessibilityHidden(true)
         }
+    }
+
+    private var rateValue: Binding<Double> {
+        Binding(
+            get: { min(max(NSDecimalNumber(decimal: rate).doubleValue, Self.range.lowerBound), Self.range.upperBound) },
+            set: { newValue in
+                let snapped = (newValue / Self.step).rounded() * Self.step
+                let whole = Decimal(Int(min(max(snapped, Self.range.lowerBound), Self.range.upperBound)))
+                if whole != rate { onChange(whole) }
+            }
+        )
+    }
+
+    /// The binding snaps to whole steps. On the Mac a `step` would also draw
+    /// AppKit's tick marks over the markers below, which iOS does not have.
+    @ViewBuilder private var rateSlider: some View {
+        #if os(macOS)
+        Slider(value: rateValue, in: Self.range)
+        #else
+        Slider(value: rateValue, in: Self.range, step: Self.step)
+        #endif
     }
 
     /// Lines a marker up under the slider thumb's centre for notch `index`.

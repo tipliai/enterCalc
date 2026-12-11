@@ -703,8 +703,13 @@ public enum MeasurementPrecision: Hashable, Sendable {
 public struct MeasurementDisplaySettings: Equatable, Sendable {
     /// The unit results are shown in. Nil follows the first unit entered.
     public var outputUnit: MeasurementOutputUnit?
-    public var decimalPlaces: Int
-    public var fractionDenominator: Int
+    /// Decimal places the user chose for a unit. A unit not listed uses its
+    /// own default (`defaultDecimalPlaces(for:)`), so centimetres and miles
+    /// can each have the precision that suits them.
+    public var decimalPlacesByUnit: [LengthUnit: Int]
+    /// The fraction step the user chose for inches or feet, as a
+    /// denominator (16 is 1/16 in). Unlisted, it is 1/16.
+    public var fractionDenominatorByUnit: [LengthUnit: Int]
     /// The user's Fractions switch, or nil while they have not touched it.
     public var fractionsPreference: Bool?
     /// Fractions when the user has not chosen: on for the US number format
@@ -723,17 +728,15 @@ public struct MeasurementDisplaySettings: Equatable, Sendable {
 
     public init(
         outputUnit: MeasurementOutputUnit? = nil,
-        decimalPlaces: Int = 2,
-        fractionDenominator: Int = 16,
+        decimalPlacesByUnit: [LengthUnit: Int] = [:],
+        fractionDenominatorByUnit: [LengthUnit: Int] = [:],
         fractionsPreference: Bool? = nil,
         defaultUsesFractions: Bool = false,
         toleranceMethod: MeasurementToleranceMethod = .worstCase
     ) {
         self.outputUnit = outputUnit
-        self.decimalPlaces = min(max(decimalPlaces, 0), 4)
-        self.fractionDenominator = MeasurementPrecision.fractionStops.contains(.fraction(fractionDenominator))
-            ? fractionDenominator
-            : 16
+        self.decimalPlacesByUnit = decimalPlacesByUnit.mapValues(Self.clampedDecimalPlaces)
+        self.fractionDenominatorByUnit = fractionDenominatorByUnit.filter { Self.isFractionStop($0.value) }
         self.fractionsPreference = fractionsPreference
         self.defaultUsesFractions = defaultUsesFractions
         self.toleranceMethod = toleranceMethod
@@ -744,12 +747,42 @@ public struct MeasurementDisplaySettings: Equatable, Sendable {
         MeasurementDisplaySettings(defaultUsesFractions: style == .western)
     }
 
-    /// What a page stores: the result unit, both precisions and the Fractions
-    /// switch once the user has set it, as `unit=in;dp=2;fd=16;fr=1`. The
-    /// number-format default is not stored, so it follows the format.
+    /// Decimal places a unit starts with: hundredths for every unit.
+    public static func defaultDecimalPlaces(for unit: LengthUnit) -> Int { 2 }
+
+    /// The fraction step a unit starts with: 1/16 for inches, and 1/4 in
+    /// for feet, written as feet and inches.
+    public static func defaultFractionDenominator(for unit: LengthUnit) -> Int {
+        unit == .foot ? 4 : 16
+    }
+
+    public func decimalPlaces(for unit: LengthUnit) -> Int {
+        decimalPlacesByUnit[unit] ?? Self.defaultDecimalPlaces(for: unit)
+    }
+
+    public func fractionDenominator(for unit: LengthUnit) -> Int {
+        fractionDenominatorByUnit[unit] ?? Self.defaultFractionDenominator(for: unit)
+    }
+
+    private static func clampedDecimalPlaces(_ places: Int) -> Int { min(max(places, 0), 4) }
+
+    private static func isFractionStop(_ denominator: Int) -> Bool {
+        MeasurementPrecision.fractionStops.contains(.fraction(denominator))
+    }
+
+    /// What a page stores: the result unit, each precision the user changed
+    /// and the Fractions switch once set, as `unit=in;dp.cm=2;fd.in=32;fr=1`.
+    /// Defaults are not stored, so they can improve later; nor is the
+    /// number-format default, so it follows the format.
     public var serialized: String {
-        var parts = ["dp=\(decimalPlaces)", "fd=\(fractionDenominator)"]
-        if let outputUnit { parts.insert("unit=\(outputUnit.id)", at: 0) }
+        var parts: [String] = []
+        if let outputUnit { parts.append("unit=\(outputUnit.id)") }
+        for unit in LengthUnit.allCases {
+            if let places = decimalPlacesByUnit[unit] { parts.append("dp.\(unit.rawValue)=\(places)") }
+        }
+        for unit in LengthUnit.allCases {
+            if let denominator = fractionDenominatorByUnit[unit] { parts.append("fd.\(unit.rawValue)=\(denominator)") }
+        }
         if let fractionsPreference { parts.append("fr=\(fractionsPreference ? 1 : 0)") }
         return parts.joined(separator: ";")
     }
@@ -761,15 +794,16 @@ public struct MeasurementDisplaySettings: Equatable, Sendable {
         for part in serialized.split(separator: ";") {
             let pair = part.split(separator: "=", maxSplits: 1).map(String.init)
             guard pair.count == 2 else { continue }
-            switch pair[0] {
-            case "unit": outputUnit = MeasurementOutputUnit(id: pair[1])
-            case "dp": if let value = Int(pair[1]) { decimalPlaces = min(max(value, 0), 4) }
-            case "fd":
-                if let value = Int(pair[1]), MeasurementPrecision.fractionStops.contains(.fraction(value)) {
-                    fractionDenominator = value
-                }
-            case "fr": fractionsPreference = pair[1] == "1"
-            default: break
+            let key = pair[0]
+            if key == "unit" {
+                outputUnit = MeasurementOutputUnit(id: pair[1])
+            } else if key == "fr" {
+                fractionsPreference = pair[1] == "1"
+            } else if key.hasPrefix("dp."), let unit = LengthUnit(rawValue: String(key.dropFirst(3))), let value = Int(pair[1]) {
+                decimalPlacesByUnit[unit] = Self.clampedDecimalPlaces(value)
+            } else if key.hasPrefix("fd."), let unit = LengthUnit(rawValue: String(key.dropFirst(3))),
+                      let value = Int(pair[1]), Self.isFractionStop(value) {
+                fractionDenominatorByUnit[unit] = value
             }
         }
     }
@@ -792,7 +826,9 @@ public struct MeasurementDisplaySettings: Equatable, Sendable {
     }
 
     public func precision(for unit: MeasurementOutputUnit, power: Int = 1) -> MeasurementPrecision {
-        writesFractions(in: unit, power: power) ? .fraction(fractionDenominator) : .decimals(decimalPlaces)
+        writesFractions(in: unit, power: power)
+            ? .fraction(fractionDenominator(for: unit.baseUnit))
+            : .decimals(decimalPlaces(for: unit.baseUnit))
     }
 
     /// The slider's stops for `unit`, coarse to fine. The slider adds an Off
@@ -801,10 +837,12 @@ public struct MeasurementDisplaySettings: Equatable, Sendable {
         writesFractions(in: unit, power: power) ? MeasurementPrecision.fractionStops : MeasurementPrecision.decimalStops
     }
 
-    public mutating func setPrecision(_ precision: MeasurementPrecision) {
+    /// Sets the precision for one unit; other units keep theirs.
+    public mutating func setPrecision(_ precision: MeasurementPrecision, for unit: LengthUnit) {
         switch precision {
-        case .decimals(let places): decimalPlaces = min(max(places, 0), 4)
-        case .fraction(let denominator): fractionDenominator = denominator
+        case .decimals(let places): decimalPlacesByUnit[unit] = Self.clampedDecimalPlaces(places)
+        case .fraction(let denominator):
+            if Self.isFractionStop(denominator) { fractionDenominatorByUnit[unit] = denominator }
         }
     }
 }
