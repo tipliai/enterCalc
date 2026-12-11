@@ -66,6 +66,8 @@
 /* Konfigurierbare Funktionstasten (Issue #67) */
 "function.squareRoot" = "Quadratwurzel";
 "function.square" = "Quadrat";
+"function.cube" = "Hoch drei";
+"function.cubeRoot" = "Kubikwurzel";
 "function.reciprocal" = "Kehrwert";
 "function.parentheses" = "Klammern";
 "function.percent" = "Prozent";
@@ -135,6 +137,8 @@
 "a11y.operator.approximately" = "ungefähr";
 "a11y.operator.percent" = "Prozent";
 "a11y.operator.squareRoot" = "Quadratwurzel aus";
+"a11y.operator.cubeRoot" = "Kubikwurzel aus";
+"a11y.operator.cubeRootOf" = "Kubikwurzel aus %@";
 "a11y.announce.result" = "Ergibt %@";
 "a11y.announce.cleared" = "Gelöscht";
 "a11y.key.point" = "Komma";
@@ -169,3 +173,30 @@
 "a11y.selected" = "%@ ausgewählt";
 "a11y.functionKey.current" = "%@, aktuell";
 "a11y.functionKey.hint" = "Belegt die Taste mit dieser Aktion";
+
+/* Measure mode (#139) */
+"calculator.mode.measurement" = "Messen";
+"function.measurement" = "Messmodus";
+"measure.unit.millimetre" = "Millimeter";
+"measure.unit.centimetre" = "Zentimeter";
+"measure.unit.metre" = "Meter";
+"measure.unit.kilometre" = "Kilometer";
+"measure.unit.inch" = "Zoll";
+"measure.unit.foot" = "Fuß";
+"measure.unit.yard" = "Yards";
+"measure.unit.mile" = "Meilen";
+"measure.unit.short" = "EINHEIT";
+"measure.pane.title" = "Ergebniseinheit";
+"measure.reset" = "Zurücksetzen";
+"measure.precision" = "Genauigkeit";
+"measure.fractions" = "Brüche";
+"measure.symbol.foot" = "′";
+"measure.symbol.inch" = "″";
+"measure.paste.spellings" = "zoll=in, fuß=ft, fuss=ft, meile=mi, meilen=mi";
+"measure.key.inch" = "Zoll";
+"measure.key.foot" = "ft";
+"measure.key.yard" = "yd";
+"measure.key.mile" = "mi";
+"error.measure.units" = "Mit diesen Einheiten nicht möglich";
+"error.measure.divideByLength" = "Teilen durch eine Länge nicht möglich";
+"error.measure.currency" = "Geld und Längen nicht kombinierbar";

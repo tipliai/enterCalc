@@ -18,11 +18,47 @@ public enum CalculatorFunctionKey: String, CaseIterable, Identifiable, Sendable 
     case backspace
     case squareRoot
     case square
+    /// x³: a length cubed is a volume in Measure mode.
+    case cube
+    case cubeRoot
     case reciprocal
     case parentheses
     case percent
+    /// Enters and leaves Measure mode (#139); lit while it is on.
+    case measurement
+    // The unit keys, which live only in the Measure-mode unit row.
+    case unitMillimetre
+    case unitCentimetre
+    case unitMetre
+    case unitKilometre
+    case unitInch
+    case unitFoot
+    case unitYard
+    case unitMile
 
     public var id: String { rawValue }
+
+    /// The unit a unit key attaches, or nil for every other function.
+    public var lengthUnit: LengthUnit? {
+        switch self {
+        case .unitMillimetre: return .millimetre
+        case .unitCentimetre: return .centimetre
+        case .unitMetre: return .metre
+        case .unitKilometre: return .kilometre
+        case .unitInch: return .inch
+        case .unitFoot: return .foot
+        case .unitYard: return .yard
+        case .unitMile: return .mile
+        default: return nil
+        }
+    }
+
+    public init?(lengthUnit: LengthUnit) {
+        guard let key = Self.allCases.first(where: { $0.lengthUnit == lengthUnit }) else { return nil }
+        self = key
+    }
+
+    public var isUnit: Bool { lengthUnit != nil }
 
     /// How a key draws itself. A function is either an SF Symbol or a literal
     /// glyph — never both — so the same function looks the same in the compact
@@ -34,6 +70,8 @@ public enum CalculatorFunctionKey: String, CaseIterable, Identifiable, Sendable 
         case text(String)
         /// The user's configured currency symbol, which is not known statically.
         case currencySymbol
+        /// An image from the app's symbol catalog.
+        case asset(String)
     }
 
     public var presentation: Presentation {
@@ -46,9 +84,13 @@ public enum CalculatorFunctionKey: String, CaseIterable, Identifiable, Sendable 
         case .backspace: return .symbol("delete.left")
         case .squareRoot: return .text("√x")
         case .square: return .text("x²")
+        case .cube: return .text("x³")
+        case .cubeRoot: return .text("∛x")
         case .reciprocal: return .text("1/x")
         case .parentheses: return .text("( )")
         case .percent: return .text("%")
+        case .measurement: return .asset("TapeMeasure")
+        default: return .text(lengthUnit?.keyLabel() ?? "")
         }
     }
 
@@ -64,9 +106,13 @@ public enum CalculatorFunctionKey: String, CaseIterable, Identifiable, Sendable 
         case .backspace: return "backspace"
         case .squareRoot: return "function.squareRoot"
         case .square: return "function.square"
+        case .cube: return "function.cube"
+        case .cubeRoot: return "function.cubeRoot"
         case .reciprocal: return "function.reciprocal"
         case .parentheses: return "function.parentheses"
         case .percent: return "function.percent"
+        case .measurement: return "function.measurement"
+        default: return lengthUnit?.nameKey ?? ""
         }
     }
 
@@ -77,7 +123,7 @@ public enum CalculatorFunctionKey: String, CaseIterable, Identifiable, Sendable 
         switch self {
         case .undo, .redo, .backspace, .parentheses:
             return true
-        case .toggleSign, .currency, .rounding, .squareRoot, .square, .reciprocal, .percent:
+        default:
             return false
         }
     }
@@ -88,7 +134,14 @@ public enum CalculatorFunctionKey: String, CaseIterable, Identifiable, Sendable 
     public static let chooserOrder: [CalculatorFunctionKey] = [
         .undo, .redo, .toggleSign, .currency,
         .rounding, .backspace, .parentheses, .percent,
-        .squareRoot, .square, .reciprocal
+        .squareRoot, .square, .cubeRoot, .cube,
+        .reciprocal, .measurement
+    ]
+
+    /// Order the unit row's chooser presents: metric, then imperial.
+    public static let unitChooserOrder: [CalculatorFunctionKey] = [
+        .unitMillimetre, .unitCentimetre, .unitMetre, .unitKilometre,
+        .unitInch, .unitFoot, .unitYard, .unitMile
     ]
 }
 
@@ -108,8 +161,26 @@ public enum CalculatorFunctionSlot: String, CaseIterable, Identifiable, Sendable
     case action6
     case parenthesesKey
     case percentKey
+    /// The Measure-mode unit row (#139), above the action row.
+    case unit1
+    case unit2
+    case unit3
+    case unit4
+    case unit5
+    case unit6
 
     public var id: String { rawValue }
+
+    public var isUnitSlot: Bool {
+        Self.unitRowSlots.contains(self)
+    }
+
+    /// What the chooser offers for this slot: units for the unit row, every
+    /// other function elsewhere. A unit never lands in the action row, or an
+    /// action in the unit row.
+    public var chooserOptions: [CalculatorFunctionKey] {
+        isUnitSlot ? CalculatorFunctionKey.unitChooserOrder : CalculatorFunctionKey.chooserOrder
+    }
 
     public var defaultFunction: CalculatorFunctionKey {
         switch self {
@@ -121,12 +192,23 @@ public enum CalculatorFunctionSlot: String, CaseIterable, Identifiable, Sendable
         case .action6: return .backspace
         case .parenthesesKey: return .parentheses
         case .percentKey: return .percent
+        case .unit1: return .unitMillimetre
+        case .unit2: return .unitCentimetre
+        case .unit3: return .unitMetre
+        case .unit4: return .unitInch
+        case .unit5: return .unitFoot
+        case .unit6: return .unitYard
         }
     }
 
     /// The compact row, in display order.
     public static let actionRowSlots: [CalculatorFunctionSlot] = [
         .action1, .action2, .action3, .action4, .action5, .action6
+    ]
+
+    /// The unit row, in display order.
+    public static let unitRowSlots: [CalculatorFunctionSlot] = [
+        .unit1, .unit2, .unit3, .unit4, .unit5, .unit6
     ]
 }
 
@@ -165,7 +247,7 @@ public struct CalculatorFunctionKeyAssignments: Equatable, Sendable {
     /// — the displaced one lands where the chosen one came from.
     public mutating func assign(_ function: CalculatorFunctionKey, to slot: CalculatorFunctionSlot) {
         let displaced = self[slot]
-        guard displaced != function else { return }
+        guard displaced != function, slot.chooserOptions.contains(function) else { return }
 
         if let occupied = self.slot(for: function) {
             setFunction(displaced, for: occupied)
@@ -216,6 +298,7 @@ extension CalculatorFunctionKeyAssignments {
             guard parts.count == 2,
                   let slot = CalculatorFunctionSlot(rawValue: String(parts[0])),
                   let function = CalculatorFunctionKey(rawValue: String(parts[1])),
+                  slot.chooserOptions.contains(function),
                   parsed[slot] == nil,
                   !claimed.contains(function) else { continue }
 
@@ -241,7 +324,7 @@ extension CalculatorFunctionKeyAssignments {
         // them, but any unused function is a safe last resort.
         let displaced = CalculatorFunctionSlot.allCases.filter { parsed[$0] != nil }.map(\.defaultFunction)
         for slot in collidingSlots {
-            let replacement = (displaced + CalculatorFunctionKey.allCases).first { !claimed.contains($0) }
+            let replacement = (displaced + slot.chooserOptions).first { !claimed.contains($0) && slot.chooserOptions.contains($0) }
             if let replacement {
                 parsed[slot] = replacement
                 claimed.insert(replacement)

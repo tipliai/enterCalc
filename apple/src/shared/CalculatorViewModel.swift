@@ -40,7 +40,7 @@ public struct MemoryEntry: Identifiable, Equatable {
 
 // The four standard arithmetic operators. Raw values are the display glyphs
 // (note: subtract uses the minus sign U+2212, not a hyphen).
-public enum BinaryOperator: String {
+public enum BinaryOperator: String, Sendable {
     case add = "+"
     case subtract = "−"
     case multiply = "×"
@@ -102,6 +102,8 @@ public final class CalculatorViewModel: ObservableObject {
         case reciprocal
         case square
         case squareRoot
+        case cube
+        case cubeRoot
         case setOperator(BinaryOperator)
         case evaluate
     }
@@ -140,6 +142,13 @@ public final class CalculatorViewModel: ObservableObject {
         /// Which VAT/Tip result is on the display, so undo and redo bring back
         /// the base it was worked out from along with the display.
         let toolApplication: ToolApplication?
+        let isMeasurementMode: Bool
+        let measurement: MeasurementEntry
+        /// Whether rounding on the display came on by itself for money, and
+        /// whether the user turned it off, so undo brings back rounding as
+        /// it was rather than as a setting made by hand.
+        let isRoundingAutomaticForCurrency: Bool
+        let isCurrencyRoundingDeclined: Bool
     }
 
     // Published state: what the UI renders. `display` is the large result line,
@@ -157,6 +166,16 @@ public final class CalculatorViewModel: ObservableObject {
     @Published public private(set) var isResultRoundingEnabled: Bool = false
     @Published public private(set) var resultRoundingPrecision: Int = 4
     @Published public private(set) var activeCurrencySymbol: String?
+    /// Measure mode (#139): lengths in mixed units with a ± tolerance. While
+    /// it is on, keypad input goes to `measurement` instead of the number
+    /// engine below, which is left exactly as it was.
+    @Published public private(set) var isMeasurementMode = false
+    /// The UNIT pane's choices: result unit, precision and the ±. A page
+    /// preference rather than part of the calculation, so undo leaves it alone.
+    @Published public private(set) var measurementSettings = MeasurementDisplaySettings.default
+    private var measurement = MeasurementEntry()
+    /// The unit a calculation with no unit in it at all is in.
+    public var measurementFallbackUnit: LengthUnit = .regionDefault()
     /// Monotonic count of calculations carried through to a result, used to
     /// judge whether the app is genuinely in use. Deliberately outside the undo
     /// snapshot and unaffected by clearing history: it records what the person
@@ -179,6 +198,13 @@ public final class CalculatorViewModel: ObservableObject {
     private var undoStack: [CalculatorSnapshot] = []
     private var redoStack: [CalculatorSnapshot] = []
     private var suppressHistoryTracking = false
+    /// Rounding that turned itself on to show a currency result in whole
+    /// cents (100 ÷ 3 is $33.33). The round key lights up, so the user sees
+    /// it, and can turn it off to see every digit.
+    private var isRoundingAutomaticForCurrency = false
+    /// The user turned rounding off in currency mode: results show every
+    /// digit until currency mode is entered again.
+    private var isCurrencyRoundingDeclined = false
     private var roundingInteractionSnapshot: CalculatorSnapshot?
     private var roundingInteractionInitialEnabled: Bool?
     private var roundingInteractionInitialPrecision: Int?
@@ -207,6 +233,7 @@ public final class CalculatorViewModel: ObservableObject {
     public func setResultRoundingPrecision(_ precision: Int) {
         let normalized = normalizedRoundingPrecision(precision)
         let didChange = resultRoundingPrecision != normalized || !isResultRoundingEnabled
+        isRoundingAutomaticForCurrency = false
         resultRoundingPrecision = normalized
         isResultRoundingEnabled = true
         if didChange {
@@ -216,6 +243,8 @@ public final class CalculatorViewModel: ObservableObject {
 
     public func removeResultRounding() {
         guard isResultRoundingEnabled else { return }
+        if activeCurrencySymbol != nil { isCurrencyRoundingDeclined = true }
+        isRoundingAutomaticForCurrency = false
         isResultRoundingEnabled = false
         updateDisplay()
     }
@@ -259,7 +288,8 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     public var canDirectlyEditDisplay: Bool {
-        guard !isErrorState,
+        guard !isMeasurementMode,
+              !isErrorState,
               !isResultRoundingEnabled,
               !shouldDisplayPercentTokenAsMainDisplay else {
             return false
@@ -328,7 +358,11 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     public var shouldShowAllClearButton: Bool {
-        isErrorState || isPendingEntryClearedByClearButton || isStandaloneUnaryResult || isResultStateUsingAllClear || isInClearAllState
+        if isMeasurementMode {
+            return measurement.errorKey != nil || measurement.isShowingResult
+                || (measurement.current.isEmpty && measurement.items.isEmpty)
+        }
+        return isErrorState || isPendingEntryClearedByClearButton || isStandaloneUnaryResult || isResultStateUsingAllClear || isInClearAllState
     }
 
     var undoDepth: Int {
@@ -378,7 +412,6 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     private static let supportedCurrencySymbolCharacters = Set("$€£¥₹₩₽¢฿₺₫₴₪₦₱₲₡₵₭₮₤₳₸₼₾₣₠₧₯₿")
-    private static let minimumRoundedCurrencyFractionDigits = 2
 
     // Human-readable token for the current input, including unary wrappers (e.g., "√(4)").
     private var currentToken: String = "0"
@@ -392,11 +425,19 @@ public final class CalculatorViewModel: ObservableObject {
     // Inserts a parenthesis, choosing open vs close based on the current
     // expression so a single button can toggle between them naturally.
     public func inputParentheses() {
+        if isMeasurementMode {
+            changeMeasurement { $0.inputParentheses() }
+            return
+        }
         let symbol: Character = shouldInsertClosingParenthesisInExpressionMode() ? ")" : "("
         inputParenthesis(symbol)
     }
 
     public func inputParenthesis(_ symbol: Character) {
+        if isMeasurementMode {
+            changeMeasurement { $0.inputParenthesis(symbol) }
+            return
+        }
         guard symbol == "(" || symbol == ")" else { return }
         let snapshot = beginUndoableChange()
         finishDirectDisplayEditingIfNeeded()
@@ -446,6 +487,10 @@ public final class CalculatorViewModel: ObservableObject {
     // flag (after evaluation or an operator) and direct display cursor editing.
     public func inputDigit(_ digit: String) {
         guard digit.count == 1, "0123456789".contains(digit) else { return }
+        if isMeasurementMode, let character = digit.first {
+            changeMeasurement { $0.inputDigit(character) }
+            return
+        }
         // A typed number is exact, even if it matches a rounded result.
         lastRoundedFormat = nil
         let snapshot = beginUndoableChange()
@@ -480,12 +525,29 @@ public final class CalculatorViewModel: ObservableObject {
     public func inputCurrencySymbol(_ symbol: String) {
         guard symbol != "¢", Self.isSupportedCurrencySymbol(symbol) else { return }
         let snapshot = beginUndoableChange()
+        // Currency and Measure are separate modes. A finished result or a
+        // bare number carries over; money in the middle of a measurement is
+        // an error, rather than a guess at what was meant.
+        if isMeasurementMode {
+            if measurement.isMidCalculation {
+                showMixedMoneyAndLengthsError()
+                completeUndoableChange(from: snapshot)
+                return
+            }
+            leaveMeasurementState(keepingResult: true)
+        }
         finishDirectDisplayEditingIfNeeded()
         if isErrorState {
             resetStateForNewEntry()
         }
         isPendingEntryClearedByClearButton = false
+        if activeCurrencySymbol == nil { isCurrencyRoundingDeclined = false }
         activeCurrencySymbol = symbol
+        // An automatically rounded result takes the new currency's decimals:
+        // $33.33 becomes ¥33, not ¥33.33.
+        if justEvaluated, isRoundingAutomaticForCurrency {
+            roundResultToTheCurrencyIfNeeded(currentInput)
+        }
         refreshCurrentSessionDisplayTokens()
         completeUndoableChange(from: snapshot)
     }
@@ -499,6 +561,10 @@ public final class CalculatorViewModel: ObservableObject {
         isPendingEntryClearedByClearButton = false
         activeCurrencySymbol = nil
         shouldPreserveTypedCurrencyInput = false
+        if isRoundingAutomaticForCurrency {
+            isRoundingAutomaticForCurrency = false
+            isResultRoundingEnabled = false
+        }
         refreshCurrentSessionDisplayTokens()
         completeUndoableChange(from: snapshot)
     }
@@ -521,6 +587,10 @@ public final class CalculatorViewModel: ObservableObject {
     // Inserts the locale decimal separator, guarding against a second separator
     // in the same operand.
     public func inputDecimal() {
+        if isMeasurementMode {
+            changeMeasurement { $0.inputDecimal() }
+            return
+        }
         lastRoundedFormat = nil
         let snapshot = beginUndoableChange()
         let isEditingDisplay = activeDisplayEditCursorIndex != nil
@@ -553,6 +623,10 @@ public final class CalculatorViewModel: ObservableObject {
     // Flips the sign of the current operand. "0" stays unsigned so we never show
     // a stray "-0".
     public func toggleSign() {
+        if isMeasurementMode {
+            changeMeasurement { $0.toggleSign() }
+            return
+        }
         guard !isErrorState else { return }
         let snapshot = beginUndoableChange()
         finishDirectDisplayEditingIfNeeded()
@@ -572,6 +646,10 @@ public final class CalculatorViewModel: ObservableObject {
     // pending operation it is interpreted relative to the left operand (e.g.
     // 200 + 10% = 220), matching standard calculator behavior.
     public func applyPercent() {
+        if isMeasurementMode {
+            changeMeasurement { $0.inputPercent() }
+            return
+        }
         guard !isErrorState else { return }
         let snapshot = beginUndoableChange()
         finishDirectDisplayEditingIfNeeded()
@@ -610,12 +688,22 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     public func clearEntry() {
+        if isMeasurementMode {
+            if shouldShowAllClearButton {
+                allClearCount += 1
+                changeMeasurement(always: true) { $0.clearAll() }
+            } else {
+                changeMeasurement { $0.clearEntry() }
+            }
+            return
+        }
         let snapshot = beginUndoableChange()
         finishDirectDisplayEditingIfNeeded()
 
         if shouldUseAllClearBehavior {
             // The on-screen AC: announced as "Cleared" like clearAll (#145).
             allClearCount += 1
+            isCurrencyRoundingDeclined = false
             resetAllStateForClearAll()
             updateDisplay()
             completeUndoableChange(from: snapshot)
@@ -652,7 +740,15 @@ public final class CalculatorViewModel: ObservableObject {
     @Published public private(set) var allClearCount = 0
 
     public func clearAll() {
+        if isMeasurementMode {
+            allClearCount += 1
+            changeMeasurement(always: true) { $0.clearAll() }
+            return
+        }
         allClearCount += 1
+        // A fresh start brings back automatic currency rounding the user
+        // turned off during the last calculation.
+        isCurrencyRoundingDeclined = false
         let snapshot = beginUndoableChange()
         resetAllStateForClearAll()
         updateDisplay()
@@ -693,6 +789,10 @@ public final class CalculatorViewModel: ObservableObject {
     // Deletes the last input. Behavior is contextual: it removes whole tokens in
     // expression mode, recovers from an error, or trims a digit otherwise.
     public func backspace() {
+        if isMeasurementMode {
+            changeMeasurement { $0.backspace() }
+            return
+        }
         lastRoundedFormat = nil
         if currentErrorKey == "error.invalidInput" {
             undo()
@@ -769,6 +869,10 @@ public final class CalculatorViewModel: ObservableObject {
     // first (chained operations), and in expression mode it appends the operator
     // token instead.
     public func setOperator(_ op: BinaryOperator) {
+        if isMeasurementMode {
+            changeMeasurement { $0.inputOperator(op) }
+            return
+        }
         guard !isErrorState else { return }
         let snapshot = beginUndoableChange()
         finishDirectDisplayEditingIfNeeded()
@@ -897,7 +1001,8 @@ public final class CalculatorViewModel: ObservableObject {
     /// The VAT and Tip panes press Enter first in that case, so they work from
     /// the result (15) rather than the number being typed (5).
     public var hasPendingCalculation: Bool {
-        !isErrorState && (pendingOperator != nil || (isExpressionMode && !expressionTokens.isEmpty))
+        if isMeasurementMode { return measurement.hasPendingCalculation }
+        return !isErrorState && (pendingOperator != nil || (isExpressionMode && !expressionTokens.isEmpty))
     }
 
     /// Every Enter that evaluated, including a lone number with nothing
@@ -906,6 +1011,10 @@ public final class CalculatorViewModel: ObservableObject {
     public private(set) var evaluationCount = 0
 
     public func evaluate() {
+        if isMeasurementMode {
+            evaluateMeasurement()
+            return
+        }
         guard !isErrorState else { return }
         evaluationCount += 1
         let snapshot = beginUndoableChange()
@@ -1117,6 +1226,10 @@ public final class CalculatorViewModel: ObservableObject {
     // Computes 1/x. Guards against divide-by-zero and display underflow, and
     // wraps the operand token as "1/(...)" so the expression stays readable.
     public func reciprocal() {
+        if isMeasurementMode {
+            changeMeasurement { $0.inputFunction(.reciprocal) }
+            return
+        }
         let snapshot = beginUndoableChange()
         finishDirectDisplayEditingIfNeeded()
         isPendingEntryClearedByClearButton = false
@@ -1154,6 +1267,10 @@ public final class CalculatorViewModel: ObservableObject {
     // (-2 squared shows as -4) to mirror exponent precedence where the unary
     // minus binds looser than the power (-2 squared == -(2 squared)). Range guarded.
     public func square() {
+        if isMeasurementMode {
+            changeMeasurement { $0.inputFunction(.square) }
+            return
+        }
         guard !isErrorState else { return }
         let snapshot = beginUndoableChange()
         finishDirectDisplayEditingIfNeeded()
@@ -1193,9 +1310,99 @@ public final class CalculatorViewModel: ObservableObject {
         completeUndoableChange(from: snapshot)
     }
 
+    // Computes x cubed. The sign follows naturally (-2 cubed is -8); the
+    // operand token is wrapped as "cube(...)", shown as "x³". Range guarded.
+    public func cube() {
+        if isMeasurementMode {
+            changeMeasurement { $0.inputFunction(.cube) }
+            return
+        }
+        guard !isErrorState else { return }
+        let snapshot = beginUndoableChange()
+        finishDirectDisplayEditingIfNeeded()
+        isPendingEntryClearedByClearButton = false
+        if nextUnaryChainDepth(for: currentToken) > Limits.maxConsecutiveSquareOrRootDepth {
+            setError("error.outOfRange")
+            completeUndoableChange(from: snapshot)
+            return
+        }
+        let value = currentValue
+        if abs(NSDecimalNumber(decimal: value).doubleValue) >= cbrt(Self.maxFormatterMagnitude) {
+            setError("error.outOfRange")
+            completeUndoableChange(from: snapshot)
+            return
+        }
+        let result = value * value * value
+        if valueWouldUnderflowDisplay(result) {
+            setError("error.outOfRange")
+            completeUndoableChange(from: snapshot)
+            return
+        }
+        let operandToken = currentToken
+        currentInput = format(result)
+        currentToken = boundedDisplayToken("cube(\(operandToken))", fallback: groupedNumberString(currentInput))
+        if isExpressionMode {
+            applyCurrentUnaryTokenToExpression()
+        } else {
+            expression = pendingOperator == nil ? currentToken : expression
+        }
+        justEvaluated = false
+        updateDisplay()
+        completeUndoableChange(from: snapshot)
+    }
+
+    // Computes the cube root, which is real for negative numbers too
+    // (∛-8 is -2). The operand token is wrapped as "∛(...)".
+    public func cubeRoot() {
+        if isMeasurementMode {
+            changeMeasurement { $0.inputFunction(.cubeRoot) }
+            return
+        }
+        guard !isErrorState else { return }
+        let snapshot = beginUndoableChange()
+        finishDirectDisplayEditingIfNeeded()
+        isPendingEntryClearedByClearButton = false
+        if nextUnaryChainDepth(for: currentToken) > Limits.maxConsecutiveSquareOrRootDepth {
+            setError("error.outOfRange")
+            completeUndoableChange(from: snapshot)
+            return
+        }
+        let decimalValue = currentValue
+        let root = Self.cubeRoot(of: decimalValue)
+        if decimalValue != 0 && root == 0 || valueWouldUnderflowDisplay(root) {
+            setError("error.outOfRange")
+            completeUndoableChange(from: snapshot)
+            return
+        }
+        let operandToken = currentToken
+        currentInput = format(root)
+        currentToken = boundedDisplayToken("∛(\(operandToken))", fallback: groupedNumberString(currentInput))
+        if isExpressionMode {
+            applyCurrentUnaryTokenToExpression()
+        } else {
+            expression = pendingOperator == nil ? currentToken : expression
+        }
+        justEvaluated = false
+        updateDisplay()
+        completeUndoableChange(from: snapshot)
+    }
+
+    /// The real cube root, kept whole when it is (∛27 is 3, not 3.0000000001).
+    static func cubeRoot(of value: Decimal) -> Decimal {
+        let root = cbrt(NSDecimalNumber(decimal: value).doubleValue)
+        // A whole root only when it is exact: ∛27 is 3, ∛27.000000001 is not.
+        let whole = Decimal(root.rounded())
+        if whole * whole * whole == value { return whole }
+        return Decimal(root)
+    }
+
     // Computes the square root. Negative inputs are an invalid-input error; the
     // operand token is wrapped as "√(...)".
     public func squareRoot() {
+        if isMeasurementMode {
+            changeMeasurement { $0.inputFunction(.squareRoot) }
+            return
+        }
         let snapshot = beginUndoableChange()
         finishDirectDisplayEditingIfNeeded()
         isPendingEntryClearedByClearButton = false
@@ -1268,6 +1475,15 @@ public final class CalculatorViewModel: ObservableObject {
             completeUndoableChange(from: snapshot)
             return
         }
+        if pastedTextMixesMoneyAndLengths(trimmed) {
+            showMixedMoneyAndLengthsError()
+            completeUndoableChange(from: snapshot)
+            return
+        }
+        if pasteMeasurement(trimmed) {
+            completeUndoableChange(from: snapshot)
+            return
+        }
         switch parsePastedContent(trimmed) {
         case .value(let rawValue, let currencySymbol):
             guard let normalized = normalizePastedNumber(rawValue), let value = decimalValue(fromCanonicalString: normalized) else {
@@ -1332,6 +1548,10 @@ public final class CalculatorViewModel: ObservableObject {
 
     public func reuse(_ entry: HistoryEntry) {
         let snapshot = beginUndoableChange()
+        if reuseMeasurement(entry) {
+            completeUndoableChange(from: snapshot)
+            return
+        }
         activeCurrencySymbol = explicitCurrencySymbol(in: entry.expression) ?? explicitCurrencySymbol(in: entry.result)
         if let rounded = parseRoundedOperation(entry.expression),
            let recalculated = evaluateExpressionString(rounded.baseExpression) {
@@ -1508,6 +1728,7 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     public func storeMemory() {
+        guard !isMeasurementMode else { return }
         guard !isErrorState else { return }
         let snapshot = beginUndoableChange()
         insertMemoryEntry(currentValue)
@@ -1520,6 +1741,7 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     public func recallMemory(_ entry: MemoryEntry) {
+        guard !isMeasurementMode else { return }
         let snapshot = beginUndoableChange()
         isPendingEntryClearedByClearButton = false
         let value = decimalValue(fromDisplayText: entry.displayValue) ?? Decimal(entry.value)
@@ -1539,6 +1761,7 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     public func addToMemory() {
+        guard !isMeasurementMode else { return }
         guard !isErrorState else { return }
         let snapshot = beginUndoableChange()
         if let entry = memoryEntries.first {
@@ -1550,6 +1773,7 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     public func subtractFromMemory() {
+        guard !isMeasurementMode else { return }
         guard !isErrorState else { return }
         let snapshot = beginUndoableChange()
         if let entry = memoryEntries.first {
@@ -1567,6 +1791,7 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     public func addToMemory(_ entry: MemoryEntry) {
+        guard !isMeasurementMode else { return }
         guard !isErrorState else { return }
         let snapshot = beginUndoableChange()
         updateMemoryEntry(entry, value: (decimalValue(fromDisplayText: entry.displayValue) ?? Decimal(entry.value)) + currentValue)
@@ -1574,6 +1799,7 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     public func subtractFromMemory(_ entry: MemoryEntry) {
+        guard !isMeasurementMode else { return }
         guard !isErrorState else { return }
         let snapshot = beginUndoableChange()
         updateMemoryEntry(entry, value: (decimalValue(fromDisplayText: entry.displayValue) ?? Decimal(entry.value)) - currentValue)
@@ -2059,6 +2285,33 @@ public final class CalculatorViewModel: ObservableObject {
             }
         }
 
+        if let inner = wrappedExpressionOperand(token, prefix: "cube(") {
+            let nextDepth = unaryDepth + 1
+            if nextDepth > Limits.maxConsecutiveSquareOrRootDepth { return .failure(.underflow) }
+            switch expressionTokenValue(inner, unaryDepth: nextDepth) {
+            case .success(let value):
+                if abs(NSDecimalNumber(decimal: value).doubleValue) >= cbrt(Self.maxFormatterMagnitude) { return .failure(.overflow) }
+                let cubed = value * value * value
+                if valueWouldUnderflowDisplay(cubed) { return .failure(.underflow) }
+                return .success(cubed)
+            case .failure(let error):
+                return .failure(error)
+            }
+        }
+
+        if let inner = wrappedExpressionOperand(token, prefix: "∛(") {
+            let nextDepth = unaryDepth + 1
+            if nextDepth > Limits.maxConsecutiveSquareOrRootDepth { return .failure(.underflow) }
+            switch expressionTokenValue(inner, unaryDepth: nextDepth) {
+            case .success(let value):
+                let root = Self.cubeRoot(of: value)
+                if valueWouldUnderflowDisplay(root) { return .failure(.underflow) }
+                return .success(root)
+            case .failure(let error):
+                return .failure(error)
+            }
+        }
+
         if let inner = wrappedExpressionOperand(token, prefix: "√(") {
             let nextDepth = unaryDepth + 1
             if nextDepth > Limits.maxConsecutiveSquareOrRootDepth { return .failure(.underflow) }
@@ -2107,6 +2360,14 @@ public final class CalculatorViewModel: ObservableObject {
 
         if let inner = wrappedExpressionOperand(token, prefix: "√(") {
             return "√(\(formatExpressionTokenForDisplay(inner)))"
+        }
+
+        if let inner = wrappedExpressionOperand(token, prefix: "cube(") {
+            return "\(formatExpressionTokenForDisplay(inner))³"
+        }
+
+        if let inner = wrappedExpressionOperand(token, prefix: "∛(") {
+            return "∛(\(formatExpressionTokenForDisplay(inner)))"
         }
 
         if let inner = wrappedExpressionOperand(token, prefix: "1/(") {
@@ -2272,6 +2533,7 @@ public final class CalculatorViewModel: ObservableObject {
         displayExpressionOverride: String? = nil,
         displayResultOverride: String? = nil
     ) {
+        roundResultToTheCurrencyIfNeeded(result)
         let historyExpression: String
         let historyResult: String
         let displayResult: String
@@ -2339,8 +2601,10 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     private func unaryChainDepth(of token: String) -> Int {
-        if let inner = wrappedExpressionOperand(token, prefix: "sqr(") {
-            return unaryChainDepth(of: inner) + 1
+        for prefix in ["sqr(", "cube(", "∛("] {
+            if let inner = wrappedExpressionOperand(token, prefix: prefix) {
+                return unaryChainDepth(of: inner) + 1
+            }
         }
 
         if let inner = wrappedExpressionOperand(token, prefix: "√(") {
@@ -2418,7 +2682,11 @@ public final class CalculatorViewModel: ObservableObject {
             shouldPreserveTypedCurrencyInput: shouldPreserveTypedCurrencyInput,
             resultUsesPercentToken: resultUsesPercentToken,
             displayEditCursorIndex: displayEditCursorIndex,
-            toolApplication: toolApplication
+            toolApplication: toolApplication,
+            isMeasurementMode: isMeasurementMode,
+            measurement: measurement,
+            isRoundingAutomaticForCurrency: isRoundingAutomaticForCurrency,
+            isCurrencyRoundingDeclined: isCurrencyRoundingDeclined
         )
     }
 
@@ -2448,6 +2716,10 @@ public final class CalculatorViewModel: ObservableObject {
         resultRoundingPrecision = snapshot.resultRoundingPrecision
         activeCurrencySymbol = snapshot.activeCurrencySymbol
         toolApplication = snapshot.toolApplication
+        isMeasurementMode = snapshot.isMeasurementMode
+        measurement = snapshot.measurement
+        isRoundingAutomaticForCurrency = snapshot.isRoundingAutomaticForCurrency
+        isCurrencyRoundingDeclined = snapshot.isCurrencyRoundingDeclined
         isPendingEntryClearedByClearButton = snapshot.isPendingEntryClearedByClearButton
         shouldPreserveTypedCurrencyInput = snapshot.shouldPreserveTypedCurrencyInput
         resultUsesPercentToken = snapshot.resultUsesPercentToken
@@ -2507,7 +2779,9 @@ public final class CalculatorViewModel: ObservableObject {
         }
     }
 
-    private func writeStringToPasteboard(_ string: String) {
+    private func writeStringToPasteboard(_ text: String) {
+        // Measure mode shows fractions as 5¹⁄₄; other apps get plain 5 1/4.
+        let string = MeasurementFractionText.plain(text)
         #if os(macOS)
         let pb = NSPasteboard.general
         pb.clearContents()
@@ -2533,6 +2807,10 @@ public final class CalculatorViewModel: ObservableObject {
             square()
         case .squareRoot:
             squareRoot()
+        case .cube:
+            cube()
+        case .cubeRoot:
+            cubeRoot()
         case .setOperator(let op):
             setOperator(op)
         case .evaluate:
@@ -2621,7 +2899,7 @@ public final class CalculatorViewModel: ObservableObject {
               !isErrorState else {
             return false
         }
-        return currentToken.hasPrefix("sqr(") || currentToken.hasPrefix("√(") || currentToken.hasPrefix("1/(")
+        return ["sqr(", "√(", "cube(", "∛(", "1/("].contains { currentToken.hasPrefix($0) }
     }
 
     private var isResultStateUsingAllClear: Bool {
@@ -2769,6 +3047,16 @@ public final class CalculatorViewModel: ObservableObject {
     }
 
     private func updateDisplay() {
+        if isMeasurementMode {
+            updateMeasurementDisplay()
+            return
+        }
+        // Typing a new amount shows it as typed: automatic currency rounding
+        // waits for the next result.
+        if isRoundingAutomaticForCurrency, !isResultRoundingEnabled || (shouldPreserveTypedCurrencyInput && !justEvaluated) {
+            isRoundingAutomaticForCurrency = false
+            isResultRoundingEnabled = false
+        }
         if shouldDisplayPercentTokenAsMainDisplay {
             let header: String
             if isExpressionMode {
@@ -2811,7 +3099,7 @@ public final class CalculatorViewModel: ObservableObject {
             : displayString(
                 for: currentInput,
                 useActiveCurrency: shouldUseCurrencyForCurrentDisplay,
-                preserveTrailingZeros: shouldPreserveTypedCurrencyInput
+                preserveTrailingZeros: shouldPreserveTypedCurrencyInput && !justEvaluated
             )
         let header: String
         if isExpressionMode {
@@ -2976,6 +3264,16 @@ public final class CalculatorViewModel: ObservableObject {
             guard let inner = parseOperandSteps(raw, index: &index, depth: depth + 1) else { return nil }
             guard consumeCharacter(")", in: raw, index: &index) else { return nil }
             steps = inner + [.square]
+        } else if raw[index...].hasPrefix("cube(") {
+            index = raw.index(index, offsetBy: 5)
+            guard let inner = parseOperandSteps(raw, index: &index, depth: depth + 1) else { return nil }
+            guard consumeCharacter(")", in: raw, index: &index) else { return nil }
+            steps = inner + [.cube]
+        } else if raw[index...].hasPrefix("∛(") {
+            index = raw.index(index, offsetBy: 2)
+            guard let inner = parseOperandSteps(raw, index: &index, depth: depth + 1) else { return nil }
+            guard consumeCharacter(")", in: raw, index: &index) else { return nil }
+            steps = inner + [.cubeRoot]
         } else if raw[index...].hasPrefix("√(") {
             index = raw.index(index, offsetBy: 2)
             guard let inner = parseOperandSteps(raw, index: &index, depth: depth + 1) else { return nil }
@@ -3157,7 +3455,9 @@ public final class CalculatorViewModel: ObservableObject {
         } else {
             text = groupedNumberString(roundedDecimal)
         }
-        noteFormatted(text, roundedFrom: Decimal(string: roundedDecimal, locale: Locale(identifier: "en_US_POSIX")) != value)
+        let shown = Decimal(string: roundedDecimal, locale: Locale(identifier: "en_US_POSIX"))
+        noteFormatted(text, roundedFrom: shown != value)
+        if let shown, shown != value { noteRoundedResult(shown) }
         return text
     }
 
@@ -3168,6 +3468,29 @@ public final class CalculatorViewModel: ObservableObject {
     private func noteFormatted(_ text: String, roundedFrom wasRounded: Bool) {
         if wasRounded {
             lastRoundedFormat = text
+        }
+    }
+
+    /// Values this model has shown rounded to fit the display, newest last,
+    /// without their sign: the numbers an operation line marks as cut off.
+    private var roundedResultValues: [Decimal] = []
+
+    private func noteRoundedResult(_ value: Decimal) {
+        let magnitude = value < 0 ? -value : value
+        guard roundedResultValues.last != magnitude else { return }
+        roundedResultValues.removeAll { $0 == magnitude }
+        roundedResultValues.append(magnitude)
+        if roundedResultValues.count > 64 { roundedResultValues.removeFirst() }
+    }
+
+    /// An operation line as the display draws it: a rounded result that a
+    /// calculation carries on from shows its repeating digits barred and an
+    /// ellipsis (`33.3̅… × 3 =`). A typed number is never marked, and
+    /// `expressionDisplay` itself keeps every digit, for copying and speech.
+    public func presentedOperationLine(_ text: String) -> String {
+        guard !isMeasurementMode, !roundedResultValues.isEmpty else { return text }
+        return RepeatingDecimalText.marked(text, numberStyle: numberFormatStyle) { value in
+            roundedResultValues.contains(value)
         }
     }
 
@@ -3191,6 +3514,10 @@ public final class CalculatorViewModel: ObservableObject {
             text = groupedNumberString(roundedDecimal)
         }
         noteFormatted(text, roundedFrom: Double(roundedDecimal) != value)
+        if Double(roundedDecimal) != value,
+           let shown = Decimal(string: roundedDecimal, locale: Locale(identifier: "en_US_POSIX")) {
+            noteRoundedResult(shown)
+        }
         return text
     }
 
@@ -3678,6 +4005,7 @@ public final class CalculatorViewModel: ObservableObject {
             let amount = currencyAmountString(
                 from: value,
                 raw: raw,
+                symbol: currencySymbol,
                 useGrouping: false,
                 preserveTrailingZeros: preserveTrailingZeros
             )
@@ -3716,6 +4044,7 @@ public final class CalculatorViewModel: ObservableObject {
             let amount = currencyAmountString(
                 from: value,
                 raw: raw,
+                symbol: currencySymbol,
                 useGrouping: true,
                 preserveTrailingZeros: preserveTrailingZeros
             )
@@ -3727,6 +4056,7 @@ public final class CalculatorViewModel: ObservableObject {
     private func currencyAmountString(
         from value: Decimal,
         raw: String,
+        symbol: String,
         useGrouping: Bool,
         preserveTrailingZeros: Bool
     ) -> String {
@@ -3736,7 +4066,15 @@ public final class CalculatorViewModel: ObservableObject {
             return useGrouping ? groupedNumberString(normalized) : localizedNumericString(normalized)
         }
 
-        return localizedFixedScaleString(from: value, scale: currencyFractionScale(for: raw), useGrouping: useGrouping)
+        return localizedFixedScaleString(from: value, scale: currencyResultScale(for: raw, symbol: symbol), useGrouping: useGrouping)
+    }
+
+    /// A result with cents shows all of them: $2.5 reads $2.50. Whole
+    /// amounts stay whole ($100), and longer results keep every digit.
+    private func currencyResultScale(for raw: String, symbol: String) -> Int {
+        let scale = currencyFractionScale(for: raw)
+        guard scale > 0 else { return 0 }
+        return max(scale, CurrencyCatalog.fractionDigits(forSymbol: symbol))
     }
 
     private func localizedNumericString(_ raw: String) -> String {
@@ -3823,7 +4161,7 @@ public final class CalculatorViewModel: ObservableObject {
             return raw
         }
 
-        let amount = localizedFixedScaleString(from: value, scale: currencyFractionScale(for: raw), useGrouping: false)
+        let amount = localizedFixedScaleString(from: value, scale: currencyResultScale(for: raw, symbol: currencySymbol), useGrouping: false)
         return decorateCurrencyAmount(amount, with: currencySymbol)
     }
 
@@ -3870,6 +4208,58 @@ public final class CalculatorViewModel: ObservableObject {
         return scientificString(fromRoundedDecimal: plainText)
     }
 
+    /// Turns rounding on, at the currency's own decimals, for a currency
+    /// result with more decimals than the currency uses; turns automatic
+    /// rounding off again for one that fits. Rounding the user set by hand,
+    /// or turned off, is left alone.
+    private func roundResultToTheCurrencyIfNeeded(_ result: String) {
+        if isRoundingAutomaticForCurrency, !isResultRoundingEnabled {
+            isRoundingAutomaticForCurrency = false
+        }
+        guard !isResultRoundingEnabled || isRoundingAutomaticForCurrency else { return }
+        guard !isMeasurementMode,
+              !isErrorState,
+              !isCurrencyRoundingDeclined,
+              let symbol = effectiveCurrencySymbol(for: result, useActiveCurrency: true),
+              !shouldUseScientificNotation(for: result),
+              let value = parseStoredNumber(result),
+              let levels = currencyRoundingLevels(for: value, fractionDigits: CurrencyCatalog.fractionDigits(forSymbol: symbol)) else {
+            if isRoundingAutomaticForCurrency {
+                isRoundingAutomaticForCurrency = false
+                isResultRoundingEnabled = false
+            }
+            return
+        }
+        resultRoundingPrecision = levels
+        isResultRoundingEnabled = true
+        isRoundingAutomaticForCurrency = true
+    }
+
+    /// The rounding precision (digits dropped from the end) that leaves
+    /// `value` at `fractionDigits` decimals, or nil when it already fits or
+    /// rounding cannot say it (a fraction of a cent rounds to nothing).
+    private func currencyRoundingLevels(for value: Decimal, fractionDigits: Int) -> Int? {
+        guard value != 0 else { return nil }
+        var rounded = Decimal()
+        var source = value
+        NSDecimalRound(&rounded, &source, fractionDigits, .plain)
+        guard rounded != value else { return nil }
+        let available = max(1, significantDigitCount(in: decimalNumberString(from: value)))
+        let magnitude = Int(floor(log10(abs(NSDecimalNumber(decimal: value).doubleValue))))
+        let retained = fractionDigits + magnitude + 1
+        guard retained >= 1, retained < available else { return nil }
+        let levels = available - retained
+        guard roundedDecimal(from: value, precision: levels) == rounded else { return nil }
+        return levels
+    }
+
+    /// Decimals a rounded amount keeps at least: the currency's own (cents
+    /// for $, none for ¥), none for a plain number.
+    private func minimumRoundedFractionDigits(for raw: String) -> Int {
+        guard let symbol = effectiveCurrencySymbol(for: raw, useActiveCurrency: true) else { return 0 }
+        return CurrencyCatalog.fractionDigits(forSymbol: symbol)
+    }
+
     private func roundedDisplayString(fromStoredNumber raw: String, precision: Int) -> String {
         guard !shouldUseScientificNotation(for: raw),
               let value = parseStoredNumber(raw) else {
@@ -3877,9 +4267,7 @@ public final class CalculatorViewModel: ObservableObject {
         }
 
         let rounded = roundedDecimal(from: value, precision: precision)
-        let minimumCurrencyFractionDigits = effectiveCurrencySymbol(for: raw, useActiveCurrency: true) == nil
-            ? 0
-            : Self.minimumRoundedCurrencyFractionDigits
+        let minimumCurrencyFractionDigits = minimumRoundedFractionDigits(for: raw)
         let roundedText = roundedStoredNumberString(from: rounded, minimumCurrencyFractionDigits: minimumCurrencyFractionDigits)
         return displayString(for: roundedText, preserveTrailingZeros: minimumCurrencyFractionDigits > 0)
     }
@@ -3891,9 +4279,7 @@ public final class CalculatorViewModel: ObservableObject {
         }
 
         let rounded = roundedDecimal(from: value, precision: precision)
-        let minimumCurrencyFractionDigits = effectiveCurrencySymbol(for: currentInput, useActiveCurrency: true) == nil
-            ? 0
-            : Self.minimumRoundedCurrencyFractionDigits
+        let minimumCurrencyFractionDigits = minimumRoundedFractionDigits(for: currentInput)
         return roundedStoredNumberString(from: rounded, minimumCurrencyFractionDigits: minimumCurrencyFractionDigits)
     }
 
@@ -3941,6 +4327,10 @@ public final class CalculatorViewModel: ObservableObject {
 
     private func appendRoundedHistoryEventIfNeeded() {
         guard isResultRoundingEnabled, !isErrorState else { return }
+        if isMeasurementMode {
+            appendRoundedMeasurementHistory()
+            return
+        }
 
         // Do not record rounded history while the user is still mid-expression.
         if shouldResetInputOnNextDigit && (pendingOperator != nil || isExpressionMode) {
@@ -4497,4 +4887,448 @@ public final class CalculatorViewModel: ObservableObject {
         snapshots.removeFirst(snapshots.count - maxCount)
     }
 
+}
+
+// MARK: - Measure mode (#139)
+
+extension CalculatorViewModel {
+    /// The value being typed in Measure mode, as canonical text (`5ft 3`).
+    public var measurementCurrentEntry: String { measurement.current }
+
+    /// The unit the result on screen, or the calculation being typed, is
+    /// shown in: the UNIT pane's choice, or else the first unit entered.
+    public var measurementOutputUnit: MeasurementOutputUnit {
+        measurementSettings.outputUnit ?? measurementAutoUnit
+    }
+
+    /// 2 when the result on the display (or the value a function key just
+    /// gave) is an area, for the UNIT pane; otherwise 1.
+    public var measurementResultPower: Int {
+        if measurement.isShowingResult, let result = measurement.result { return result.length.power }
+        return measurement.lastOperandValue(fallbackUnit: measurementFallbackUnit)?.power ?? 1
+    }
+
+    /// What Auto in the UNIT pane means right now: the first unit entered, or
+    /// the fallback when none has been.
+    public var measurementAutoUnit: MeasurementOutputUnit {
+        let firstUnit: LengthUnit?
+        if measurement.isShowingResult {
+            firstUnit = measurement.result?.firstUnit
+        } else {
+            var items = measurement.items
+            if !measurement.current.isEmpty { items.append(.term(measurement.current)) }
+            firstUnit = MeasurementCalculation.firstUnit(in: items)
+        }
+        return .unit(firstUnit ?? measurementFallbackUnit)
+    }
+
+    private var measurementFormatter: MeasurementFormatter {
+        MeasurementFormatter(settings: measurementSettings, numberStyle: numberFormatStyle)
+    }
+
+    /// Rounds the result after the UNIT pane's precision (#139).
+    private var roundedMeasurementFormatter: MeasurementFormatter {
+        var formatter = measurementFormatter
+        if isResultRoundingEnabled, measurement.isShowingResult {
+            formatter.roundingPlaces = resultRoundingPrecision
+        }
+        return formatter
+    }
+
+    /// Records a rounded Measure result as its own history row: the
+    /// result at the UNIT pane's precision, then the rounded figure.
+    private func appendRoundedMeasurementHistory() {
+        guard measurement.isShowingResult, let result = measurement.result else { return }
+        let unit = measurementOutputUnit
+        let unrounded = measurementFormatter.resultText(result.length, unit: unit)
+        let rounded = roundedMeasurementFormatter
+        let relation = rounded.isApproximate(result.length, unit: unit) ? " ≈" : " ="
+        if history.first?.displayResult == display { return }
+        history.insert(
+            HistoryEntry(
+                expression: MeasurementFractionText.plain(unrounded),
+                result: display,
+                displayExpression: MeasurementFractionText.small(unrounded) + relation,
+                displayResult: display
+            ),
+            at: 0
+        )
+        trimToNewestEntries(&history, maxCount: Limits.maxStoredHistoryEntries)
+    }
+
+    /// Enters or leaves Measure mode, as one undo step. Entering carries the
+    /// number on the display in as the first value; leaving carries the
+    /// result out in its unit, so neither direction loses the figure.
+    public func setMeasurementMode(_ isOn: Bool) {
+        guard isOn != isMeasurementMode else { return }
+        let snapshot = beginUndoableChange()
+        if isOn {
+            enterMeasurementState()
+        } else {
+            leaveMeasurementState(keepingResult: true)
+        }
+        completeUndoableChange(from: snapshot)
+    }
+
+    public func toggleMeasurementMode() {
+        setMeasurementMode(!isMeasurementMode)
+    }
+
+    private func enterMeasurementState() {
+        finishDirectDisplayEditingIfNeeded()
+        var carried = isErrorState ? nil : currentValue
+        // The figure on the display comes across: rounded if rounding is on,
+        // and no longer than Measure mode lets a value be typed.
+        if let value = carried, isResultRoundingEnabled {
+            carried = roundedDecimal(from: value, precision: resultRoundingPrecision)
+        }
+        carried = carried.map(Self.fittingMeasurementDigits)
+        activeCurrencySymbol = nil
+        shouldPreserveTypedCurrencyInput = false
+        toolApplication = nil
+        resetAllStateForClearAll()
+        isMeasurementMode = true
+        measurement = MeasurementEntry()
+        if let carried, carried != 0 {
+            let text = NSDecimalNumber(decimal: carried).stringValue
+            if MeasurementTerm.parse(text) != nil {
+                measurement.load([.term(text)])
+            }
+        }
+        updateMeasurementDisplay()
+    }
+
+    /// `value` rounded to at most `MeasurementEntry.maxDigits` digits.
+    static func fittingMeasurementDigits(_ value: Decimal) -> Decimal {
+        let text = NSDecimalNumber(decimal: value).stringValue
+        guard text.filter(\.isNumber).count > MeasurementEntry.maxDigits else { return value }
+        let wholeDigits = text.split(separator: ".").first?.filter(\.isNumber).count ?? 0
+        var source = value
+        var rounded = Decimal()
+        NSDecimalRound(&rounded, &source, max(0, MeasurementEntry.maxDigits - wholeDigits), .plain)
+        return rounded
+    }
+
+    func leaveMeasurementState(keepingResult: Bool) {
+        let unit = measurementOutputUnit.baseUnit
+        var carried: Decimal?
+        if keepingResult, measurement.errorKey == nil {
+            if let result = measurement.result, measurement.isShowingResult {
+                var size: Decimal = 1
+                for _ in 0..<max(result.length.power, 1) { size *= unit.millimetres }
+                carried = result.length.millimetres / size
+            } else if let term = MeasurementTerm.parse(measurement.current), term.isUnitless {
+                carried = term.scalarValue
+            }
+        }
+        isMeasurementMode = false
+        measurement = MeasurementEntry()
+        resetAllStateForClearAll()
+        if let carried {
+            writeToolResult(carried, describedBy: "")
+        } else {
+            updateDisplay()
+        }
+    }
+
+    /// Attaches a unit to the value being typed (the unit keys, `'` and `"`).
+    public func inputMeasurementUnit(_ unit: LengthUnit) {
+        guard isMeasurementMode else { return }
+        changeMeasurement { $0.inputUnit(unit) }
+    }
+
+    /// A letter typed on a hardware keyboard, building a unit such as `mm`.
+    /// Returns false when it cannot be part of one, so the key can do
+    /// whatever else it does.
+    @discardableResult
+    public func inputMeasurementUnitLetter(_ letter: Character) -> Bool {
+        guard isMeasurementMode else { return false }
+        var handled = false
+        changeMeasurement { handled = $0.inputUnitLetter(letter) }
+        return handled
+    }
+
+    /// Space, starting the fraction of a mixed number (`14 5/8`).
+    public func inputMeasurementSpace() {
+        guard isMeasurementMode else { return }
+        changeMeasurement { $0.inputSpace() }
+    }
+
+    /// `/` inside a number starts a fraction. Returns false when it should
+    /// divide instead.
+    @discardableResult
+    public func inputMeasurementFractionBar() -> Bool {
+        guard isMeasurementMode else { return false }
+        var handled = false
+        changeMeasurement { handled = $0.inputFractionBar() }
+        return handled
+    }
+
+    /// A typed key in Measure mode (#139): `'` and `"` for feet and inches,
+    /// letters building a unit (`mm`, `ft`), space before a fraction, and `/`
+    /// inside a number for a fraction. Returns false for anything else, so the
+    /// key does what it does in any mode (`/` after a unit still divides, `x`
+    /// still multiplies).
+    @discardableResult
+    public func handleMeasurementKey(_ characters: String) -> Bool {
+        guard characters.count == 1, let character = characters.first else { return false }
+        guard isMeasurementMode else { return switchToMeasurementForTypedUnit(character) }
+        switch character {
+        case "'", "’", "′":
+            inputMeasurementUnit(.foot)
+            return true
+        case "\"", "”", "″":
+            inputMeasurementUnit(.inch)
+            return true
+        case " ":
+            inputMeasurementSpace()
+            return true
+        case "/":
+            return inputMeasurementFractionBar()
+        default:
+            guard character.isLetter else { return false }
+            return inputMeasurementUnitLetter(character)
+        }
+    }
+
+    /// A unit typed in Basic or Currency mode (`2'`, `5f`) switches to Measure
+    /// mode, carrying the number and giving it the unit. In the middle of a
+    /// calculation, or on a money result, the key does nothing: lengths do not
+    /// mix with a calculation already under way, or with money.
+    private func switchToMeasurementForTypedUnit(_ character: Character) -> Bool {
+        let unit: LengthUnit?
+        switch character {
+        case "'", "’", "′":
+            // The Swiss format groups digits with an apostrophe (`1'234`).
+            if numberFormatStyle.groupingSeparator == "'", character != "′" { return false }
+            unit = .foot
+        case "\"", "”", "″": unit = .inch
+        default:
+            // `x` multiplies in every mode.
+            guard character.isLetter, character.lowercased() != "x",
+                  LengthUnit.isPrefixOfSpelling(String(character)) else { return false }
+            unit = nil
+        }
+        let isMoneyResult = activeCurrencySymbol != nil && justEvaluated
+        guard !isErrorState, !hasPendingCalculation, !isMoneyResult, currentValue != 0 else {
+            // A letter with no number to take it, in Basic, falls through to
+            // whatever else the key does; anything else is swallowed.
+            return unit != nil || hasPendingCalculation || activeCurrencySymbol != nil
+        }
+        let snapshot = beginUndoableChange()
+        enterMeasurementState()
+        isResultRoundingEnabled = false
+        if let unit {
+            _ = measurement.inputUnit(unit)
+        } else {
+            _ = measurement.inputUnitLetter(character)
+        }
+        updateMeasurementDisplay()
+        completeUndoableChange(from: snapshot)
+        return true
+    }
+
+    /// A currency symbol typed on a keyboard. It switches the mode as the
+    /// currency key does, except where it would mix: in Measure mode once a
+    /// unit is entered or a length is showing, and mid-calculation in another
+    /// currency (`$2 + 2` then `€`). Mixed currencies wait for exchange rates
+    /// (#187).
+    public func inputTypedCurrencySymbol(_ symbol: String) {
+        if isMeasurementMode {
+            guard measurement.errorKey == nil, !measurement.isMidCalculation, !measurement.isShowingResult else { return }
+        } else if let active = activeCurrencySymbol, active != symbol, hasPendingCalculation {
+            return
+        }
+        inputCurrencySymbol(symbol)
+    }
+
+    /// Applies a UNIT pane change and re-renders the result straight away.
+    /// Applies a page's stored UNIT pane choices (#139).
+    public func restoreMeasurementSettings(_ settings: MeasurementDisplaySettings) {
+        setMeasurementSettings(settings)
+    }
+
+    public func setMeasurementSettings(_ settings: MeasurementDisplaySettings) {
+        guard settings != measurementSettings else { return }
+        measurementSettings = settings
+        if isMeasurementMode {
+            updateMeasurementDisplay()
+        }
+    }
+
+    /// Applies a change to the entry. A key that changes nothing (a space
+    /// on a result, a letter that is no unit) leaves rounding and undo as
+    /// they were, unless `always` (AC, which always starts afresh).
+    private func changeMeasurement(always: Bool = false, _ change: (inout MeasurementEntry) -> Void) {
+        var updated = measurement
+        change(&updated)
+        guard always || updated != measurement else {
+            // Only the typed unit letters can differ, which show nothing.
+            measurement = updated
+            return
+        }
+        lastRoundedFormat = nil
+        let snapshot = beginUndoableChange()
+        // Rounding applies to the result on screen; new input starts afresh,
+        // as in Basic.
+        isResultRoundingEnabled = false
+        isPendingEntryClearedByClearButton = false
+        measurement = updated
+        updateMeasurementDisplay()
+        completeUndoableChange(from: snapshot)
+    }
+
+    private func evaluateMeasurement() {
+        evaluationCount += 1
+        let snapshot = beginUndoableChange()
+        isResultRoundingEnabled = false
+        if let result = measurement.evaluate(fallbackUnit: measurementFallbackUnit),
+           let items = measurement.evaluatedItems {
+            updateMeasurementDisplay()
+            let unit = measurementSettings.effectiveOutputUnit(firstUnit: result.firstUnit, fallback: measurementFallbackUnit)
+            completedCalculationCount += 1
+            history.insert(
+                HistoryEntry(
+                    expression: items.map(\.canonicalText).joined(separator: " "),
+                    result: display,
+                    displayExpression: MeasurementFractionText.small(measurementFormatter.itemsText(
+                        items,
+                        resultUnit: unit,
+                        defaultUnit: result.firstUnit ?? measurementFallbackUnit
+                    )) + (measurementFormatter.isApproximate(result.length, unit: unit) ? " ≈" : ""),
+                    displayResult: display
+                ),
+                at: 0
+            )
+            trimToNewestEntries(&history, maxCount: Limits.maxStoredHistoryEntries)
+        } else {
+            updateMeasurementDisplay()
+        }
+        completeUndoableChange(from: snapshot)
+    }
+
+    /// Pastes a Measure-mode calculation. Text with a unit in it switches to
+    /// Measure mode; in Measure mode a plain number pastes as a value with
+    /// no unit yet. Returns false to leave the paste to the number engine.
+    func pasteMeasurement(_ text: String) -> Bool {
+        guard let items = MeasurementPaste.items(from: text, numberStyle: numberFormatStyle) else {
+            return isMeasurementMode
+        }
+        guard isMeasurementMode || MeasurementCalculation.firstUnit(in: items) != nil else { return false }
+        if !isMeasurementMode {
+            enterMeasurementState()
+        }
+        measurement.load(items)
+        updateMeasurementDisplay()
+        return true
+    }
+
+    /// Whether pasted text has a currency symbol and a length unit in it, such
+    /// as `$5 + 3 in`. Money and lengths are separate modes, so that is an
+    /// error rather than a guess at which one was meant.
+    func pastedTextMixesMoneyAndLengths(_ text: String) -> Bool {
+        let isMoney: (Character) -> Bool = { Self.supportedCurrencySymbolCharacters.contains($0) }
+        guard text.contains(where: isMoney) else { return false }
+        let withoutMoney = String(text.filter { !isMoney($0) })
+        guard let items = MeasurementPaste.items(from: withoutMoney, numberStyle: numberFormatStyle) else { return false }
+        return MeasurementCalculation.firstUnit(in: items) != nil
+    }
+
+    private func showMixedMoneyAndLengthsError() {
+        if isMeasurementMode {
+            measurement.fail(.mixesCurrency)
+            updateMeasurementDisplay()
+        } else {
+            setError(MeasurementError.mixesCurrency.messageKey)
+        }
+    }
+
+    /// Recalls a Measure-mode history entry by working it out again, so it
+    /// comes back with its units and ±. Returns false for other entries.
+    func reuseMeasurement(_ entry: HistoryEntry) -> Bool {
+        guard let items = MeasurementPaste.items(from: entry.expression, numberStyle: .western),
+              MeasurementCalculation.firstUnit(in: items) != nil else { return false }
+        if !isMeasurementMode {
+            enterMeasurementState()
+        }
+        measurement.clearAll()
+        measurement.load(items)
+        measurement.evaluate(fallbackUnit: measurementFallbackUnit)
+        updateMeasurementDisplay()
+        return true
+    }
+
+    private func updateMeasurementDisplay() {
+        displayEditCursorIndex = nil
+        if let errorKey = measurement.errorKey {
+            let message = localized(errorKey)
+            display = message
+            expressionDisplay = ""
+            expression = ""
+            isErrorState = true
+            currentErrorKey = errorKey
+            return
+        }
+
+        isErrorState = false
+        currentErrorKey = nil
+        let formatter = roundedMeasurementFormatter
+        let unit = measurementOutputUnit
+
+        if measurement.isShowingResult, let result = measurement.result {
+            display = MeasurementFractionText.small(formatter.resultText(result.length, unit: unit))
+            let evaluated = measurement.evaluatedItems ?? []
+            let line = formatter.itemsText(
+                evaluated,
+                resultUnit: unit,
+                defaultUnit: result.firstUnit ?? measurementFallbackUnit
+            )
+            // ≈ when the precision rounded the result, as rounding does in Basic.
+            let relation = formatter.isApproximate(result.length, unit: unit) ? "≈" : "="
+            expressionDisplay = line.isEmpty ? "" : MeasurementFractionText.small(line) + " " + relation
+            lastResultSummary = expressionDisplay
+            expression = ""
+            return
+        }
+
+        let items = measurement.items
+        if let value = measurement.lastOperandValue(fallbackUnit: measurementFallbackUnit) {
+            // x², √ or 1/x just pressed: its value, as Basic shows it.
+            display = MeasurementFractionText.small(formatter.resultText(value, unit: unit))
+        } else if !measurement.current.isEmpty {
+            display = MeasurementFractionText.small(formatter.termText(measurement.current))
+        } else if let lastValue = items.last(where: { if case .term = $0 { return true }; if case .result = $0 { return true }; return false }) {
+            display = MeasurementFractionText.small(formatter.itemsText([lastValue], resultUnit: unit))
+        } else {
+            display = "0"
+        }
+        expressionDisplay = MeasurementFractionText.small(formatter.itemsText(items, resultUnit: unit))
+        expression = expressionDisplay
+        lastResultSummary = ""
+    }
+}
+
+extension MeasurementItem {
+    /// The item as history stores it: canonical terms, an earlier result as
+    /// its exact length in millimetres with its ± (an area in mm², without
+    /// one), and function keys as marks after what they apply to.
+    var canonicalText: String {
+        switch self {
+        case .term(let text): return text
+        case .result(let length, _):
+            let value = NSDecimalNumber(decimal: length.millimetres).stringValue
+            if length.power == 2 { return "\(value)mm²" }
+            if length.power == 3 { return "\(value)mm³" }
+            let tolerance = NSDecimalNumber(decimal: length.worstCaseTolerance).stringValue
+            return "\(value)mm ±\(tolerance)mm"
+        case .op(let op): return op.symbol
+        case .open: return "("
+        case .close: return ")"
+        case .function(.square): return "²"
+        case .function(.squareRoot): return "√"
+        case .function(.cube): return "³"
+        case .function(.cubeRoot): return "∛"
+        case .function(.reciprocal): return "⁻¹"
+        }
+    }
 }

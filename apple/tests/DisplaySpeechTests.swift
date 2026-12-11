@@ -13,6 +13,8 @@ final class DisplaySpeechTests: XCTestCase {
         "a11y.operator.approximately": "approximately",
         "a11y.operator.percent": "percent",
         "a11y.operator.squareRoot": "square root of",
+        "a11y.operator.cubeRoot": "cube root of",
+        "a11y.operator.cubeRootOf": "cube root of %@",
         "a11y.announce.result": "Equals %@",
         "a11y.announce.cleared": "Cleared",
         "a11y.key.point": "point",
@@ -45,6 +47,8 @@ final class DisplaySpeechTests: XCTestCase {
 
     func testOperatorsAreSpokenAsWords() {
         XCTAssertEqual(DisplaySpeech.spoken("5 + 7 =", localize: localize), "5 plus 7 equals")
+        // A unit against its number reads as it did with a space.
+        XCTAssertEqual(DisplaySpeech.spoken("8ft 1in", localize: localize), DisplaySpeech.spoken("8 ft 1 in", localize: localize))
         XCTAssertEqual(DisplaySpeech.spoken("9 − 2 × 3 ÷ 4", localize: localize), "9 minus 2 times 3 divided by 4")
         XCTAssertEqual(DisplaySpeech.spoken("200 + 15%", localize: localize), "200 plus 15 percent")
         XCTAssertEqual(DisplaySpeech.spoken("√(16)", localize: localize), "square root of (16)")
@@ -428,6 +432,27 @@ final class DisplaySpeechTests: XCTestCase {
         XCTAssertTrue(DisplaySpeech.value(for: after, localize: localize).hasPrefix("12, from 5 plus 7"))
     }
 
+    // A cube root reads its operand through a template, so Japanese and
+    // Chinese can say the number first.
+    func testCubeRootReadsItsOperandThroughATemplate() {
+        XCTAssertEqual(DisplaySpeech.spoken("∛(27) =", localize: localize), "cube root of (27) equals")
+        XCTAssertEqual(DisplaySpeech.spoken("∛(-8) + 1", localize: localize), "cube root of (minus 8) plus 1")
+        let japanese: (String) -> String = { key in
+            [DisplaySpeech.cubeRootOfKey: "%@の立方根", "a11y.operator.plus": "たす"][key] ?? self.localize(key)
+        }
+        XCTAssertEqual(DisplaySpeech.spoken("∛(27) + 1", localize: japanese), "(27)の立方根 たす 1")
+        // A root with no closed parenthesis falls back to the word before it.
+        XCTAssertEqual(DisplaySpeech.spoken("∛27", localize: localize), "cube root of 27")
+    }
+
+    func testJapaneseAndChineseSayTheCubeRootAfterItsNumber() throws {
+        for language in ["ja", "zh-Hans"] {
+            let path = try XCTUnwrap(Bundle.module.path(forResource: language, ofType: "lproj"))
+            let template = try XCTUnwrap(Bundle(path: path)).localizedString(forKey: DisplaySpeech.cubeRootOfKey, value: nil, table: "Localizable")
+            XCTAssertTrue(template.hasPrefix("%@"), language)
+        }
+    }
+
     // Every language has the new keys, so no one hears a raw key.
     func testEveryLanguageHasTheSpeechStrings() throws {
         let keys = [
@@ -436,6 +461,7 @@ final class DisplaySpeechTests: XCTestCase {
             "a11y.operator.plus", "a11y.operator.minus", "a11y.operator.times",
             "a11y.operator.dividedBy", "a11y.operator.equals", "a11y.operator.approximately",
             "a11y.operator.percent", "a11y.operator.squareRoot",
+            "a11y.operator.cubeRoot", DisplaySpeech.cubeRootOfKey,
             "a11y.announce.result", "a11y.announce.cleared",
             "a11y.key.point", "a11y.key.delete", "a11y.key.clear",
             "a11y.key.parentheses", "a11y.key.openParenthesis", "a11y.key.closeParenthesis",

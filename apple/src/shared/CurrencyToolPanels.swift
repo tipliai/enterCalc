@@ -9,10 +9,12 @@ import AppKit
 /// tipping cannot drift apart between macOS and iOS — the platforms supply the
 /// palette, the strings and the surrounding presentation, and the panel itself
 /// is the same code.
-private struct CurrencyToolChrome<Content: View>: View {
+struct CurrencyToolChrome<Content: View>: View {
     let title: String
     let closeLabel: String
-    let removeLabel: String
+    /// Nil for a pane with nothing to take off the display (UNIT, #139): no
+    /// trash is shown.
+    let removeLabel: String?
     let palette: Palette
     let onRemove: () -> Void
     let onDismiss: () -> Void
@@ -59,7 +61,9 @@ private struct CurrencyToolChrome<Content: View>: View {
                 .padding(.horizontal, headerButtonTarget)
 
             HStack(spacing: 0) {
-                headerButton(symbol: "trash", label: removeLabel, isHovering: trashHoverBinding, action: onRemove)
+                if let removeLabel {
+                    headerButton(symbol: "trash", label: removeLabel, isHovering: trashHoverBinding, action: onRemove)
+                }
                 Spacer(minLength: 0)
                 headerButton(symbol: "xmark", label: closeLabel, isHovering: closeHoverBinding, action: onDismiss)
             }

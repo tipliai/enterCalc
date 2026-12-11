@@ -61,6 +61,8 @@ struct CalculatorWindowView: View {
         case settings
         case vat
         case tip
+        /// Measure mode's result unit and precision (#139).
+        case unit
     }
 
     @ObservedObject var viewModel: CalculatorViewModel
@@ -254,6 +256,10 @@ struct CalculatorWindowView: View {
         activeOverlay == .tip
     }
 
+    private var showUnitOverlay: Bool {
+        activeOverlay == .unit
+    }
+
     private var showRoundingOverlay: Bool {
         activeOverlay == .rounding
     }
@@ -283,7 +289,8 @@ struct CalculatorWindowView: View {
                         onClear: { viewModel.clearHistory() },
                         onCopyOperation: { entry in copyHistoryEntryOperationToPasteboard(entry) },
                         palette: palette,
-                        textScale: effectiveHistoryTextScale
+                        textScale: effectiveHistoryTextScale,
+                        presentLine: { [viewModel] in viewModel.presentedOperationLine($0) }
                     )
                     .frame(width: historyPanelWidth)
                     // Behind the Edit Action chooser, out of reach like the
@@ -337,7 +344,8 @@ struct CalculatorWindowView: View {
                 applyCurrentWindowSettings()
                 if window.isKeyWindow { announceWindow() }
             }
-            .onChange(of: viewModel.activeCurrencySymbol) { _, _ in
+            // Leaving Currency or Measure mode takes its panes with it.
+            .onChange(of: CalculatorMode.current(for: viewModel)) { _, _ in
                 dismissCurrencyToolsIfNeeded()
             }
             .onChange(of: scenePhase) { _, newPhase in
@@ -532,6 +540,20 @@ struct CalculatorWindowView: View {
                                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                                 .allowsHitTesting(activeOverlay == .tip)
                                 .transition(.opacity)
+                        } else if showUnitOverlay {
+                            unitOverlay()
+                                .accessibilityPane(
+                                    title: paneTitle("measure.pane.title"),
+                                    closedAnnouncement: paneClosed("measure.pane.title"),
+                                    onClose: { setActiveOverlay(nil) }
+                                )
+                                .paneTextScale(paneTextScale)
+                                .paneHeightLimit(geo.size.height * 0.8)
+                                .modifier(MacBottomPaneChrome(color: memoryOverlayBackgroundColor))
+                                .frame(width: geo.size.width, alignment: .top)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                                .allowsHitTesting(activeOverlay == .unit)
+                                .transition(.opacity)
                         } else if showRoundingOverlay {
                             roundingOverlay()
                                 .accessibilityPane(
@@ -716,8 +738,14 @@ struct CalculatorWindowView: View {
 
             ZStack(alignment: .bottomLeading) {
                 VStack(alignment: .trailing, spacing: displaySpacing) {
-                    Text(viewModel.expressionDisplay)
+                    DisplayRichText.text(
+                        viewModel.presentedOperationLine(viewModel.expressionDisplay),
+                        styled: viewModel.isMeasurementMode && !viewModel.isErrorState,
+                        fontSize: basicFontSize,
+                        unitScale: DisplayRichText.operationUnitScale
+                    )
                         .font(EnterCalcFont.appFont(size: basicFontSize))
+                        .repeatingDecimalBars()
                         .foregroundStyle(colorScheme == .dark ? fadedForeground : Color.black)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .multilineTextAlignment(.trailing)
@@ -750,7 +778,12 @@ struct CalculatorWindowView: View {
                         .frame(maxWidth: .infinity, minHeight: resultLineHeight, maxHeight: resultLineHeight, alignment: .trailing)
                         .layoutPriority(1)
                     } else {
-                        Text(viewModel.display)
+                        DisplayRichText.text(
+                            viewModel.display,
+                            styled: viewModel.isMeasurementMode && !viewModel.isErrorState,
+                            fontSize: resultFontSize,
+                            unitScale: DisplayRichText.unitScale
+                        )
                             .font(EnterCalcFont.appFont(size: resultFontSize))
                             .foregroundStyle(colorScheme == .dark ? primaryForeground : Color.black)
                             .frame(maxWidth: .infinity, minHeight: resultLineHeight, maxHeight: resultLineHeight, alignment: .trailing)
@@ -1005,7 +1038,7 @@ struct CalculatorWindowView: View {
             // extra menu item, so VoiceOver counted three options, #145.)
             ForEach(CalculatorMode.allCases) { mode in
                 Toggle(isOn: Binding(get: { current == mode }, set: { _ in selectMode(mode) })) {
-                    Label(macLocalized(mode.localizationKey, bundle: currentLocalizationBundle), systemImage: mode.systemImage)
+                    Label { Text(macLocalized(mode.localizationKey, bundle: currentLocalizationBundle)) } icon: { mode.image }
                 }
             }
         } label: {
@@ -1112,6 +1145,7 @@ struct CalculatorWindowView: View {
 
     private func memoryControls(opacity: Double) -> some View {
         let showsCurrencyTools = viewModel.activeCurrencySymbol != nil
+        let showsMeasurementTools = viewModel.isMeasurementMode
         return HStack(spacing: 6) {
             modePicker(opacity: opacity)
                 // Its focus-ring padding, taken back so the name starts at
@@ -1120,11 +1154,17 @@ struct CalculatorWindowView: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 6) {
-                currencyToolButton(titleKey: "currency.vat.short", pane: .vat, opacity: opacity)
-                currencyToolButton(titleKey: "currency.tip.short", pane: .tip, opacity: opacity)
+            ZStack(alignment: .trailing) {
+                HStack(spacing: 6) {
+                    currencyToolButton(titleKey: "currency.vat.short", pane: .vat, opacity: opacity)
+                    currencyToolButton(titleKey: "currency.tip.short", pane: .tip, opacity: opacity)
+                }
+                .modeControl(visible: showsCurrencyTools)
+
+                // Measure mode's one control: the result unit (#139).
+                currencyToolButton(titleKey: "measure.unit.short", pane: .unit, opacity: opacity)
+                    .modeControl(visible: showsMeasurementTools)
             }
-            .modeControl(visible: showsCurrencyTools)
         }
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: max(16, modeLabelFontSize * 1.32), alignment: .leading)
@@ -1171,6 +1211,7 @@ struct CalculatorWindowView: View {
 
     private var keypadArea: some View {
         keypadGrid
+            .unitRowLayoutAnimation(showing: viewModel.isMeasurementMode, reduceMotion: reduceMotionEnabled)
     }
 
     // MARK: - Function key chooser
@@ -1293,16 +1334,50 @@ struct CalculatorWindowView: View {
 
     private var keypadGrid: some View {
         GeometryReader { geo in
-            // Five key rows plus the action row at a third of a key's height.
-            let rows: CGFloat = 5 + (1.0 / 3.0)
+            // Five key rows plus the action row at a third of a key's height,
+            // and Measure mode's unit row (#139) the same height again.
+            let compactRowCount: CGFloat = viewModel.isMeasurementMode ? 2 : 1
+            let rows: CGFloat = 5 + compactRowCount / 3.0
             let spacing: CGFloat = 4
             let availableHeight = max(geo.size.height, spacing * 5 + rows)
-            let cellHeight = (availableHeight - spacing * (rows - 1)) / rows
+            let cellHeight = (availableHeight - spacing * (rows - 1 + (compactRowCount - 1) * 2 / 3)) / rows
             let buttons = basicKeypadButtons()
             let compactActionHeight = max(16, cellHeight / 3)
             let compactButtons = compactActionRowButtons()
+            let unitButtons = compactActionRowButtons(slots: CalculatorFunctionSlot.unitRowSlots)
 
             VStack(spacing: spacing) {
+                // Six unit keys in the accent colour, each attaching its unit
+                // to the value being typed. Right-click one, like any function
+                // key, to choose another unit.
+                if viewModel.isMeasurementMode {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: unitButtons.count), spacing: spacing) {
+                        ForEach(unitButtons.indices, id: \.self) { index in
+                            let button = unitButtons[index]
+                            CompactActionButton(
+                                slot: button.slot,
+                                function: button.function,
+                                currencySymbol: windowSettings.currencySymbol,
+                                accessibilityLabel: button.accessibilityLabel,
+                                changeActionName: macLocalized("functionKey.change", bundle: currentLocalizationBundle),
+                                editActionName: macLocalized("functionKey.edit", bundle: currentLocalizationBundle),
+                                holdHint: macLocalized("functionKey.hint.mac", bundle: currentLocalizationBundle),
+                                isBare: false,
+                                height: compactActionHeight,
+                                disabled: false,
+                                isConfigurable: true,
+                                palette: palette,
+                                action: { button.action?() },
+                                onChooserOpen: { slot, anchor, dragging in
+                                    openFunctionChooser(for: slot, anchor: anchor, dragging: dragging)
+                                },
+                                isHighlighted: true
+                            )
+                        }
+                    }
+                    .transition(UnitRowTransition.row(reduceMotion: reduceMotionEnabled))
+                }
+
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: max(compactButtons.count, 1)), spacing: spacing) {
                     ForEach(compactButtons.indices, id: \.self) { index in
                         let button = compactButtons[index]
@@ -1323,7 +1398,7 @@ struct CalculatorWindowView: View {
                             onChooserOpen: { slot, anchor, dragging in
                                 openFunctionChooser(for: slot, anchor: anchor, dragging: dragging)
                             },
-                            isHighlighted: button.function == .currency && viewModel.activeCurrencySymbol != nil
+                            isHighlighted: isModeKeyLit(button.function)
                         )
                     }
                 }
@@ -1365,8 +1440,7 @@ struct CalculatorWindowView: View {
                                     operatorRevealProgress: operatorRevealProgress,
                                     operatorAnimFadeOpacity: operatorAnimFadeOpacity,
                                     reduceMotionEnabled: reduceMotionEnabled,
-                                    isHighlighted: viewModel.activeCurrencySymbol != nil
-                                        && button.slot.map { functionKeyAssignments[$0] == .currency } == true
+                                    isHighlighted: button.slot.map { isModeKeyLit(functionKeyAssignments[$0]) } == true
                                 )
                                     .frame(width: cellWidth * CGFloat(button.columnSpan) + spacing * CGFloat(button.columnSpan - 1))
                             }
@@ -1500,7 +1574,8 @@ struct CalculatorWindowView: View {
                                 },
                                 onCopyOperation: {
                                     copyHistoryEntryOperationToPasteboard(entry)
-                                }
+                                },
+                                presentLine: { viewModel.presentedOperationLine($0) }
                             )
                         }
                     }
@@ -1794,6 +1869,26 @@ struct CalculatorWindowView: View {
         .modifier(MacToolPaneBackground())
     }
 
+    private func unitOverlay() -> some View {
+        MeasurementUnitPanel(
+            settings: viewModel.measurementSettings,
+            autoUnit: viewModel.measurementAutoUnit,
+            power: viewModel.measurementResultPower,
+            numberStyle: viewModel.numberFormatStyle,
+            palette: palette,
+            localized: { macLocalized($0, bundle: currentLocalizationBundle) },
+            onChange: applyMeasurementSettings,
+            onDismiss: { setActiveOverlay(nil) }
+        )
+        .modifier(MacToolPaneBackground())
+    }
+
+    private func applyMeasurementSettings(_ settings: MeasurementDisplaySettings) {
+        viewModel.setMeasurementSettings(settings)
+        // Remembered per window (#139).
+        updateWindowSettings { $0.measurementSettings = settings.serialized }
+    }
+
     private func tipOverlay() -> some View {
         CurrencyTipPanel(
             bill: viewModel.toolBase(for: .tip),
@@ -1910,7 +2005,7 @@ struct CalculatorWindowView: View {
     private func currencyToolButton(titleKey: String, pane: OverlayPane, opacity: Double) -> some View {
         let isActive = activeOverlay == pane
         return Button {
-            if !isActive {
+            if !isActive, pane == .vat || pane == .tip {
                 seedSessionRates()
                 pressEnterForPendingCalculation()
             }
@@ -2213,7 +2308,7 @@ struct CalculatorWindowView: View {
             closeRoundingOverlay()
         case .settings:
             closeSettingsOverlay()
-        case .vat, .tip:
+        case .vat, .tip, .unit:
             setActiveOverlay(nil)
         case nil:
             break
@@ -2223,6 +2318,10 @@ struct CalculatorWindowView: View {
     /// Leaving currency mode takes its tools with it, so a panel is never left
     /// open over a calculator that is no longer in the mode.
     private func dismissCurrencyToolsIfNeeded() {
+        if activeOverlay == .unit, !viewModel.isMeasurementMode {
+            setActiveOverlay(nil)
+            return
+        }
         guard viewModel.activeCurrencySymbol == nil else { return }
         guard activeOverlay == .vat || activeOverlay == .tip else { return }
         setActiveOverlay(nil)
@@ -2348,6 +2447,13 @@ struct CalculatorWindowView: View {
         // move the rounding slider; the pane says the new amounts.
         if activeOverlay == .tip, event.keyCode == 123 || event.keyCode == 124, hasNoModifiers {
             stepTipRateFromKeyboard(up: event.keyCode == 124)
+            return true
+        }
+
+        // Delete presses the UNIT pane's trash: every setting back to its
+        // default, with the pane left open to show it.
+        if activeOverlay == .unit, event.keyCode == 51 || event.keyCode == 117, hasNoModifiers {
+            applyMeasurementSettings(.defaults(for: viewModel.numberFormatStyle))
             return true
         }
 
@@ -2544,6 +2650,12 @@ struct CalculatorWindowView: View {
             return true
         }
 
+        // Measure mode's own keys come first: `'`, `"`, unit letters, and `/`
+        // inside a number (#139).
+        if viewModel.handleMeasurementKey(inputChars) {
+            return true
+        }
+
         switch inputChars {
         case "(":
             viewModel.inputParenthesis("(")
@@ -2567,7 +2679,7 @@ struct CalculatorWindowView: View {
         case "%": viewModel.applyPercent()
             handled = true
         case "$", "€", "£", "¥", "₹", "₩", "₽", "฿", "₺", "₫", "₴", "₪", "₦", "₱", "₲", "₡", "₵", "₭", "₮", "₤", "₳", "₸", "₼", "₾", "₣", "₠", "₧", "₯", "₿":
-            viewModel.inputCurrencySymbol(inputChars)
+            viewModel.inputTypedCurrencySymbol(inputChars)
             handled = true
         default:
             break
@@ -2684,6 +2796,16 @@ struct CalculatorWindowView: View {
         macLocalized(function.accessibilityLabelKey, bundle: currentLocalizationBundle)
     }
 
+    /// A mode's key is lit while its mode is on: the currency key in Currency
+    /// mode, the tape measure in Measure mode (#139).
+    func isModeKeyLit(_ function: CalculatorFunctionKey) -> Bool {
+        switch function {
+        case .currency: return viewModel.activeCurrencySymbol != nil
+        case .measurement: return viewModel.isMeasurementMode
+        default: return false
+        }
+    }
+
     func performFunction(_ function: CalculatorFunctionKey) {
         let speechBefore = viewModel.displaySpeechState
         switch function {
@@ -2695,9 +2817,20 @@ struct CalculatorWindowView: View {
         case .backspace: viewModel.backspace()
         case .squareRoot: viewModel.squareRoot()
         case .square: viewModel.square()
+        case .cube: viewModel.cube()
+        case .cubeRoot: viewModel.cubeRoot()
         case .reciprocal: viewModel.reciprocal()
         case .parentheses: viewModel.inputParentheses()
         case .percent: viewModel.applyPercent()
+        case .measurement:
+            withAnimation(ModeControlsTransition.animation) {
+                viewModel.toggleMeasurementMode()
+            }
+        case .unitMillimetre, .unitCentimetre, .unitMetre, .unitKilometre,
+             .unitInch, .unitFoot, .unitYard, .unitMile:
+            if let unit = function.lengthUnit {
+                viewModel.inputMeasurementUnit(unit)
+            }
         }
 
         // Rounding opens a pane; everything else changes the display without
@@ -2717,9 +2850,9 @@ struct CalculatorWindowView: View {
         }
     }
 
-    private func compactActionRowButtons() -> [CompactActionItem] {
+    private func compactActionRowButtons(slots: [CalculatorFunctionSlot] = CalculatorFunctionSlot.actionRowSlots) -> [CompactActionItem] {
         let assignments = functionKeyAssignments
-        return CalculatorFunctionSlot.actionRowSlots.map { slot in
+        return slots.map { slot in
             let function = assignments[slot]
             return CompactActionItem(
                 slot: slot,
@@ -2747,6 +2880,9 @@ struct CalculatorWindowView: View {
         case .currencySymbol:
             title = windowSettings.currencySymbol
             symbolName = nil
+        case .asset(let name):
+            title = ""
+            symbolName = "asset:" + name
         }
 
         return ButtonItem(
@@ -2839,7 +2975,7 @@ private struct CompactActionButton: View {
                         function: function,
                         currencySymbol: currencySymbol,
                         fontSize: boundedIconFontSize,
-                        color: isHighlighted ? palette.accentText : palette.textPrimary
+                        color: labelColor
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .contentShape(keyShape)
@@ -2898,8 +3034,16 @@ private struct CompactActionButton: View {
             Color.clear
         } else {
             keyShape
-                .fill(isHighlighted ? AnyShapeStyle(palette.accentGradient) : AnyShapeStyle(palette.buttonOperation))
+                .fill(fill)
         }
+    }
+
+    private var fill: AnyShapeStyle {
+        isHighlighted ? AnyShapeStyle(palette.accentGradient) : AnyShapeStyle(palette.buttonOperation)
+    }
+
+    private var labelColor: Color {
+        isHighlighted ? palette.accentText : palette.textPrimary
     }
 }
 
@@ -3168,7 +3312,14 @@ private struct CompactActionButton: View {
         // other key keeps the glyph rendering it has always had.
         @ViewBuilder
         private var labelView: some View {
-            if let symbolName {
+            if let symbolName, symbolName.hasPrefix("asset:") {
+                // A drawn icon from the symbol catalog: the tape measure (#139).
+                Image(String(symbolName.dropFirst("asset:".count)), bundle: .enterCalcCore)
+                    .resizable()
+                    .renderingMode(.template)
+                    .scaledToFit()
+                    .frame(width: primaryFontSize * 1.1, height: primaryFontSize * 1.1)
+            } else if let symbolName {
                 Image(systemName: symbolName)
                     .font(EnterCalcFont.thinAppFont(size: primaryFontSize))
             } else if title == "1/x" {
@@ -3249,6 +3400,8 @@ private struct HistoryPanel: View {
     let onCopyOperation: (HistoryEntry) -> Void
     let palette: Palette
     let textScale: CGFloat
+    /// The operation line as drawn: repeating results marked (`33.3̅…`).
+    let presentLine: (String) -> String
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.macLocalizationBundle) private var localizationBundle
     @State private var hoverState: Bool = false
@@ -3312,7 +3465,8 @@ private struct HistoryPanel: View {
                                 onSelect: { onSelect(entry) },
                                 onCopyOperation: {
                                     onCopyOperation(entry)
-                                }
+                                },
+                                presentLine: presentLine
                             )
                         }
                     }
@@ -3355,6 +3509,8 @@ private struct HistoryEntryRow: View {
     let textScale: CGFloat
     let onSelect: () -> Void
     let onCopyOperation: () -> Void
+    /// The operation line as drawn: repeating results marked (`33.3̅…`).
+    var presentLine: (String) -> String = { $0 }
     @Environment(\.macLocalizationBundle) private var localizationBundle
     @State private var isHovering: Bool = false
 
@@ -3363,11 +3519,23 @@ private struct HistoryEntryRow: View {
         let resultFontSize = 16 * textScale
 
         VStack(alignment: .trailing, spacing: 3) {
-            Text("\(entry.displayExpression)\(entry.displayExpression.contains("≈") ? "" : " =")")
+            let styled = DisplayRichText.looksLikeMeasurement(entry.displayResult)
+            DisplayRichText.text(
+                presentLine("\(entry.displayExpression)\(entry.displayExpression.contains("≈") ? "" : " =")"),
+                styled: styled,
+                fontSize: expressionFontSize,
+                unitScale: DisplayRichText.operationUnitScale
+            )
                 .font(EnterCalcFont.appFont(size: expressionFontSize))
+                .repeatingDecimalBars()
                 .foregroundStyle(fadedForeground)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-            Text(entry.displayResult)
+            DisplayRichText.text(
+                entry.displayResult,
+                styled: styled,
+                fontSize: resultFontSize,
+                unitScale: DisplayRichText.unitScale
+            )
                 .font(EnterCalcFont.appFont(size: resultFontSize))
                 .foregroundStyle(primaryForeground)
                 .frame(maxWidth: .infinity, alignment: .trailing)
@@ -4289,6 +4457,9 @@ private extension CalculatorWindowView {
         applyLanguage(windowSettings.languageCode)
         viewModel.setScientificNotationEnabled(windowSettings.usesScientificNotation)
         viewModel.setNumberFormatStyle(currentNumberFormatStyle)
+        viewModel.restoreMeasurementSettings(
+            MeasurementDisplaySettings(serialized: windowSettings.measurementSettings, numberStyle: currentNumberFormatStyle)
+        )
     }
 
     func normalizeWindowLanguageIfNeeded() {

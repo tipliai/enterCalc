@@ -339,6 +339,135 @@ final class CurrencyModeTests: XCTestCase {
         XCTAssertEqual(yen.formattedCurrencyAmount(Decimal(string: "909.09")!, fractionDigits: 0), "¥909")
     }
 
+    func testADivisionResultTurnsRoundingOnToTheCent() {
+        let dollars = currencyViewModel("100", symbol: "$")
+        dollars.setOperator(.divide)
+        enter("3", into: dollars)
+        dollars.evaluate()
+        XCTAssertEqual(dollars.display, "$33.33")
+        XCTAssertTrue(dollars.isResultRoundingEnabled, "the round key lights up")
+        XCTAssertTrue(dollars.expressionDisplay.hasSuffix("≈"), dollars.expressionDisplay)
+        XCTAssertEqual(dollars.history.first?.result, "$33.33")
+    }
+
+    func testTurningRoundingOffShowsEveryDigitAndStaysOff() {
+        let dollars = currencyViewModel("100", symbol: "$")
+        dollars.setOperator(.divide)
+        enter("3", into: dollars)
+        dollars.evaluate()
+        dollars.removeResultRounding()
+        XCTAssertFalse(dollars.isResultRoundingEnabled)
+        XCTAssertTrue(dollars.display.hasPrefix("$33.3333"), dollars.display)
+        // The next result is not rounded either.
+        dollars.setOperator(.divide)
+        enter("7", into: dollars)
+        dollars.evaluate()
+        XCTAssertFalse(dollars.isResultRoundingEnabled)
+        // The AC button brings it back.
+        dollars.clearEntry()
+        enter("20", into: dollars)
+        dollars.setOperator(.divide)
+        enter("3", into: dollars)
+        dollars.evaluate()
+        XCTAssertEqual(dollars.display, "$6.67")
+        XCTAssertTrue(dollars.isResultRoundingEnabled)
+        dollars.removeResultRounding()
+        // Entering currency mode again brings it back too.
+        dollars.clearCurrencySymbol()
+        dollars.toggleCurrencySymbol("$")
+        dollars.clearAll()
+        enter("10", into: dollars)
+        dollars.setOperator(.divide)
+        enter("3", into: dollars)
+        dollars.evaluate()
+        XCTAssertEqual(dollars.display, "$3.33")
+    }
+
+    func testCarryingOnFromARoundedResult() {
+        let dollars = currencyViewModel("100", symbol: "$")
+        dollars.setOperator(.divide)
+        enter("3", into: dollars)
+        dollars.evaluate()
+        dollars.setOperator(.multiply)
+        enter("3", into: dollars)
+        dollars.evaluate()
+        // The exact value carries on: $100, not $99.99.
+        XCTAssertEqual(dollars.display, "$100")
+        XCTAssertFalse(dollars.isResultRoundingEnabled)
+    }
+
+    func testTypingANewAmountAfterARoundedResult() {
+        let dollars = currencyViewModel("100", symbol: "$")
+        dollars.setOperator(.divide)
+        enter("3", into: dollars)
+        dollars.evaluate()
+        enter("12.345", into: dollars)
+        XCTAssertEqual(dollars.display, "$12.345")
+        XCTAssertFalse(dollars.isResultRoundingEnabled)
+    }
+
+    func testAnExactResultLeavesRoundingOff() {
+        let dollars = currencyViewModel("10", symbol: "$")
+        dollars.setOperator(.divide)
+        enter("4", into: dollars)
+        dollars.evaluate()
+        XCTAssertFalse(dollars.isResultRoundingEnabled)
+        XCTAssertTrue(dollars.expressionDisplay.hasSuffix("="), dollars.expressionDisplay)
+        XCTAssertEqual(dollars.display, "$2.50", "a result with cents shows both")
+        XCTAssertEqual(dollars.history.first?.result, "$2.50")
+    }
+
+    func testCentsArePaddedOnlyForCurrenciesWithCents() {
+        let euros = currencyViewModel("1.2", symbol: "€")
+        euros.setOperator(.add)
+        enter("1.2", into: euros)
+        euros.evaluate()
+        XCTAssertEqual(euros.display, "€2.40")
+        let yen = currencyViewModel("5", symbol: "¥")
+        yen.setOperator(.add)
+        enter("5", into: yen)
+        yen.evaluate()
+        XCTAssertEqual(yen.display, "¥10", "yen has no cents to pad")
+    }
+
+    func testAutomaticRoundingTurnsOffForTheNextExactResult() {
+        let dollars = currencyViewModel("100", symbol: "$")
+        dollars.setOperator(.divide)
+        enter("3", into: dollars)
+        dollars.evaluate()
+        dollars.clearAll()
+        enter("5", into: dollars)
+        dollars.setOperator(.add)
+        enter("5", into: dollars)
+        dollars.evaluate()
+        XCTAssertFalse(dollars.isResultRoundingEnabled)
+        XCTAssertEqual(dollars.display, "$10")
+    }
+
+    func testYenResultsAreRoundedWhole() {
+        let yen = currencyViewModel("1000", symbol: "¥")
+        yen.setOperator(.divide)
+        enter("3", into: yen)
+        yen.evaluate()
+        XCTAssertEqual(yen.display, "¥333")
+    }
+
+    func testATypedAmountIsShownAsTyped() {
+        let dollars = currencyViewModel("12.345", symbol: "$")
+        XCTAssertEqual(dollars.display, "$12.345")
+        XCTAssertFalse(dollars.isResultRoundingEnabled)
+    }
+
+    func testPlainNumbersAreNotRounded() {
+        let viewModel = CalculatorViewModel()
+        enter("100", into: viewModel)
+        viewModel.setOperator(.divide)
+        enter("3", into: viewModel)
+        viewModel.evaluate()
+        XCTAssertFalse(viewModel.isResultRoundingEnabled)
+        XCTAssertEqual(viewModel.display, "33.33333333333333")
+    }
+
     func testTipIsRoundedToTheCurrency() {
         XCTAssertEqual(TipBreakdown.roundedTip(bill: Decimal(string: "33.33")!, rate: 15, scale: 2), Decimal(string: "5"))
         XCTAssertEqual(TipBreakdown.roundedTip(bill: Decimal(string: "47.10")!, rate: 18, scale: 2), Decimal(string: "8.48"))
@@ -493,5 +622,52 @@ final class CurrencyModeTests: XCTestCase {
         viewModel.removeLiveToolResult(.vat)
         XCTAssertEqual(viewModel.currentValue, 100)
         XCTAssertFalse(viewModel.memoryEntries.isEmpty)
+    }
+
+    // MARK: Review fixes
+
+    func testUndoingRoundingOffKeepsRoundingAutomatic() {
+        let viewModel = CalculatorViewModel()
+        viewModel.inputCurrencySymbol("$")
+        enter("100", into: viewModel)
+        viewModel.setOperator(.divide)
+        enter("3", into: viewModel)
+        viewModel.evaluate()
+        viewModel.beginResultRounding()
+        viewModel.removeResultRounding()
+        viewModel.commitResultRoundingInteraction()
+        viewModel.undo()
+        XCTAssertEqual(viewModel.display, "$33.33")
+
+        enter("1", into: viewModel)
+        viewModel.setOperator(.divide)
+        enter("8", into: viewModel)
+        viewModel.evaluate()
+        XCTAssertEqual(viewModel.display, "$0.13")
+        enter("12345", into: viewModel)
+        viewModel.setOperator(.divide)
+        enter("7", into: viewModel)
+        viewModel.evaluate()
+        XCTAssertEqual(viewModel.display, "$1,763.57")
+    }
+
+    func testSwitchingCurrencyRoundsToTheNewCurrency() {
+        let viewModel = CalculatorViewModel()
+        viewModel.inputCurrencySymbol("$")
+        enter("100", into: viewModel)
+        viewModel.setOperator(.divide)
+        enter("3", into: viewModel)
+        viewModel.evaluate()
+        XCTAssertEqual(viewModel.display, "$33.33")
+        viewModel.inputCurrencySymbol("¥")
+        XCTAssertEqual(viewModel.display, "¥33")
+        viewModel.inputCurrencySymbol("$")
+        XCTAssertEqual(viewModel.display, "$33.33")
+    }
+
+    func testCubeRootIsWholeOnlyWhenExact() {
+        XCTAssertEqual(CalculatorViewModel.cubeRoot(of: 27), 3)
+        XCTAssertEqual(CalculatorViewModel.cubeRoot(of: -8), -2)
+        XCTAssertNotEqual(CalculatorViewModel.cubeRoot(of: Decimal(string: "27.000000001")!), 3)
     }
 }

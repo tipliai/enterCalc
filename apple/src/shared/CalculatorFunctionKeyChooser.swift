@@ -43,7 +43,7 @@ extension FunctionKeyChooserSession {
         movedBy offset: Int,
         assignments: CalculatorFunctionKeyAssignments
     ) -> CalculatorFunctionKey? {
-        let options = CalculatorFunctionKey.chooserOrder
+        let options = slot.chooserOptions
         let start = highlighted ?? assignments[slot]
         guard let index = options.firstIndex(of: start) else { return options.first }
         let next = index + offset
@@ -178,7 +178,7 @@ public struct CalculatorFunctionKeyChooser: View {
         self.onReset = onReset
     }
 
-    private var options: [CalculatorFunctionKey] { CalculatorFunctionKey.chooserOrder }
+    private var options: [CalculatorFunctionKey] { session.slot.chooserOptions }
 
     private var rowCount: Int {
         Int(ceil(Double(options.count) / Double(Self.columns)))
@@ -448,6 +448,12 @@ public struct FunctionKeyGlyph: View {
                 Text(glyph)
             case .currencySymbol:
                 Text(currencySymbol)
+            case .asset(let name):
+                Image(name, bundle: .enterCalcCore)
+                    .resizable()
+                    .renderingMode(.template)
+                    .scaledToFit()
+                    .frame(width: fontSize * 1.2, height: fontSize * 1.2)
             }
         }
         .font(EnterCalcFont.appFont(size: fontSize))

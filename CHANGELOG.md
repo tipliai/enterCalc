@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0 - Unreleased
+
+- New Measure mode for calculating with feet, inches and metric lengths.
+- New cube and cube root keys.
+- Currency amounts now round to cents automatically.
+- Repeating decimals in a calculation are marked with a bar.
+
 ## 1.2.1 - Unreleased
 
 - Fixed mode selection bug on iPhone and iPad.

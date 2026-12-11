@@ -10,17 +10,20 @@ import SwiftUI
 public enum CalculatorMode: String, CaseIterable, Identifiable, Sendable {
     case basic
     case currency
+    case measurement
 
     public var id: String { rawValue }
 
     public static func current(for viewModel: CalculatorViewModel) -> CalculatorMode {
-        viewModel.activeCurrencySymbol == nil ? .basic : .currency
+        if viewModel.isMeasurementMode { return .measurement }
+        return viewModel.activeCurrencySymbol == nil ? .basic : .currency
     }
 
     public var localizationKey: String {
         switch self {
         case .basic: return "calculator.mode.basic"
         case .currency: return "calculator.mode.currency"
+        case .measurement: return "calculator.mode.measurement"
         }
     }
 
@@ -28,6 +31,16 @@ public enum CalculatorMode: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .basic: return "plus.forwardslash.minus"
         case .currency: return "banknote"
+        case .measurement: return "ruler"
+        }
+    }
+
+    /// The mode's icon for menus. Measure uses the tape measure drawn for its
+    /// key; the others are SF Symbols.
+    public var image: Image {
+        switch self {
+        case .measurement: return Image("TapeMeasure", bundle: .enterCalcCore)
+        case .basic, .currency: return Image(systemName: systemImage)
         }
     }
 
@@ -43,21 +56,59 @@ public enum CalculatorMode: String, CaseIterable, Identifiable, Sendable {
         guard Self.current(for: viewModel) != self else { return }
         switch self {
         case .basic:
+            viewModel.setMeasurementMode(false)
             viewModel.clearCurrencySymbol()
         case .currency:
             viewModel.inputCurrencySymbol(currencySymbol)
+        case .measurement:
+            viewModel.setMeasurementMode(true)
         }
     }
 }
 
-/// How a mode's controls (VAT and TIP today; Deg/Rad and the like later)
+/// How a mode's controls (VAT and TIP, UNIT; Deg/Rad and the like later)
 /// appear and disappear: a short fade rather than a pop (#150). A plain dissolve
 /// is fine under Reduce Motion, so it is kept there too.
 public enum ModeControlsTransition {
     public static let animation: Animation = .easeInOut(duration: 0.2)
 }
 
+/// How Measure mode's unit-key row comes and goes (#139). Entering, the keys
+/// first shrink to open the row's space and the unit keys then fade into it;
+/// leaving, the unit keys fade out first and the space then closes. Under
+/// Reduce Motion the keys jump to their new size and the row only fades.
+public enum UnitRowTransition {
+    static let layoutDuration = 0.25
+    static let fadeDuration = 0.18
+
+    /// For the keypad's resize when the row opens or closes.
+    public static func layoutAnimation(showing: Bool, reduceMotion: Bool) -> Animation? {
+        guard !reduceMotion else { return nil }
+        let animation = Animation.easeInOut(duration: layoutDuration)
+        return showing ? animation : animation.delay(fadeDuration * 0.7)
+    }
+
+    /// For the row itself.
+    public static func row(reduceMotion: Bool) -> AnyTransition {
+        .asymmetric(
+            insertion: .opacity.animation(
+                .easeOut(duration: fadeDuration).delay(reduceMotion ? 0 : layoutDuration * 0.8)
+            ),
+            removal: .opacity.animation(.easeIn(duration: fadeDuration * 0.7))
+        )
+    }
+}
+
 public extension View {
+    /// Animates the keypad's resize as Measure mode's unit row opens and
+    /// closes (`UnitRowTransition`).
+    func unitRowLayoutAnimation(showing: Bool, reduceMotion: Bool) -> some View {
+        transaction(value: showing) { transaction in
+            transaction.disablesAnimations = false
+            transaction.animation = UnitRowTransition.layoutAnimation(showing: showing, reduceMotion: reduceMotion)
+        }
+    }
+
     /// Fades a mode's controls in and out as the mode is entered and left.
     ///
     /// The controls stay mounted and only their opacity changes, so they stop
@@ -101,7 +152,7 @@ public struct ModeMenuItems: View {
                 get: { context?.currentMode == mode },
                 set: { _ in context?.selectMode?(mode) }
             )) {
-                Label(title(mode), systemImage: mode.systemImage)
+                Label { Text(title(mode)) } icon: { mode.image }
             }
             .keyboardShortcut(KeyEquivalent(Character(String(mode.shortcutNumber))), modifiers: .command)
             .disabled(context?.selectMode == nil)

@@ -1285,7 +1285,7 @@ final class CalculatorViewModelTests: XCTestCase {
         plain.applyPercent()
         plain.evaluate()
 
-        XCTAssertEqual(currency.display, "$12.5")
+        XCTAssertEqual(currency.display, "$12.50")
         XCTAssertEqual(plain.display, "12.5")
     }
 
@@ -2295,7 +2295,7 @@ final class CalculatorViewModelTests: XCTestCase {
         let viewModel = CalculatorViewModel()
         viewModel.pasteFromPasteboard()
 
-        XCTAssertEqual(viewModel.display, "$1,234.5")
+        XCTAssertEqual(viewModel.display, "$1,234.50")
         XCTAssertFalse(viewModel.isErrorState)
     }
 
@@ -2303,7 +2303,7 @@ final class CalculatorViewModelTests: XCTestCase {
         let viewModel = CalculatorViewModel()
 
         pasteString("$12.3", into: viewModel)
-        XCTAssertEqual(viewModel.display, "$12.3")
+        XCTAssertEqual(viewModel.display, "$12.30")
 
         viewModel.setOperator(.add)
         enter("1", into: viewModel)
@@ -2311,9 +2311,9 @@ final class CalculatorViewModelTests: XCTestCase {
 
         viewModel.evaluate()
 
-        XCTAssertEqual(viewModel.display, "$13.3")
+        XCTAssertEqual(viewModel.display, "$13.30")
         XCTAssertEqual(viewModel.history.first?.displayExpression, "12.3 + 1")
-        XCTAssertEqual(viewModel.history.first?.displayResult, "$13.3")
+        XCTAssertEqual(viewModel.history.first?.displayResult, "$13.30")
 
         // All Clear resets the calculation but not the mode: currency was
         // switched on, so it stays on and the cleared value is shown as $0.
@@ -2374,7 +2374,7 @@ final class CalculatorViewModelTests: XCTestCase {
         enter("2", into: viewModel)
         viewModel.evaluate()
 
-        XCTAssertEqual(viewModel.display, "$3.2")
+        XCTAssertEqual(viewModel.display, "$3.20")
     }
 
     func testTypingCurrencySymbolMidChainKeepsExistingExpression() {
@@ -2497,11 +2497,11 @@ final class CalculatorViewModelTests: XCTestCase {
         let viewModel = CalculatorViewModel(numberFormatStyle: .french)
 
         pasteString("€1,2", into: viewModel)
-        XCTAssertEqual(viewModel.display, "€1,2")
+        XCTAssertEqual(viewModel.display, "€1,20")
 
         viewModel.copyToPasteboard()
 
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "€1,2")
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "€1,20")
     }
 
     func testCurrencyModePercentOverridesCurrencyInMultiplyExpression() {

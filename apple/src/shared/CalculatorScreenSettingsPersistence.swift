@@ -15,6 +15,7 @@ public enum CalculatorScreenSettingsPersistence {
     ]
     private static let currencySymbolKey = "settings.currency.symbol"
     private static let functionKeyAssignmentsKey = "settings.functionKeys.assignments"
+    static let measurementSettingsKey = "settings.measure"
 
     public static func load(from defaults: UserDefaults = .standard) -> CalculatorScreenSettings {
         removeRetiredKeys(from: defaults)
@@ -29,7 +30,8 @@ public enum CalculatorScreenSettingsPersistence {
             disablesButtonSound: defaults.object(forKey: "settings.buttonSound.disabled") as? Bool ?? false,
             keypadHeightMultiplier: min(max(storedKeypadHeightMultiplier, 0.5), 1.0),
             currencySymbol: storedCurrencySymbol(from: defaults),
-            functionKeyAssignments: storedFunctionKeyAssignments(from: defaults)
+            functionKeyAssignments: storedFunctionKeyAssignments(from: defaults),
+            measurementSettings: defaults.string(forKey: measurementSettingsKey) ?? ""
         )
     }
 
@@ -43,6 +45,7 @@ public enum CalculatorScreenSettingsPersistence {
         defaults.set(settings.keypadHeightMultiplier, forKey: "settings.keypadHeightMultiplier")
         defaults.set(settings.currencySymbol, forKey: currencySymbolKey)
         defaults.set(settings.functionKeyAssignments.serialized, forKey: functionKeyAssignmentsKey)
+        defaults.set(settings.measurementSettings, forKey: measurementSettingsKey)
     }
 
     /// Reads the configurable-key layout. Anything unparseable falls back to
