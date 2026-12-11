@@ -66,6 +66,8 @@
 /* Touches de fonction configurables (ticket #67) */
 "function.squareRoot" = "Racine carrée";
 "function.square" = "Carré";
+"function.cube" = "Au cube";
+"function.cubeRoot" = "Racine cubique";
 "function.reciprocal" = "Inverse";
 "function.parentheses" = "Parenthèses";
 "function.percent" = "Pourcentage";
@@ -135,6 +137,8 @@
 "a11y.operator.approximately" = "environ";
 "a11y.operator.percent" = "pour cent";
 "a11y.operator.squareRoot" = "racine carrée de";
+"a11y.operator.cubeRoot" = "racine cubique de";
+"a11y.operator.cubeRootOf" = "racine cubique de %@";
 "a11y.announce.result" = "Égale %@";
 "a11y.announce.cleared" = "Effacé";
 "a11y.key.point" = "virgule";
@@ -169,3 +173,30 @@
 "a11y.selected" = "%@ sélectionné";
 "a11y.functionKey.current" = "%@, actuelle";
 "a11y.functionKey.hint" = "Attribue cette action à la touche";
+
+/* Measure mode (#139) */
+"calculator.mode.measurement" = "Mesure";
+"function.measurement" = "Mode mesure";
+"measure.unit.millimetre" = "Millimètres";
+"measure.unit.centimetre" = "Centimètres";
+"measure.unit.metre" = "Mètres";
+"measure.unit.kilometre" = "Kilomètres";
+"measure.unit.inch" = "Pouces";
+"measure.unit.foot" = "Pieds";
+"measure.unit.yard" = "Yards";
+"measure.unit.mile" = "Miles";
+"measure.unit.short" = "UNITÉ";
+"measure.pane.title" = "Unité du résultat";
+"measure.reset" = "Réinitialiser";
+"measure.precision" = "Précision";
+"measure.fractions" = "Fractions";
+"measure.symbol.foot" = "′";
+"measure.symbol.inch" = "″";
+"measure.paste.spellings" = "po=in, pouce=in, pouces=in, pi=ft, pied=ft, pieds=ft, verge=yd, verges=yd, mille=mi, milles=mi, mètre=m, mètres=m, centimètre=cm, centimètres=cm, millimètre=mm, millimètres=mm, kilomètre=km, kilomètres=km";
+"measure.key.inch" = "po";
+"measure.key.foot" = "pi";
+"measure.key.yard" = "vg";
+"measure.key.mile" = "mi";
+"error.measure.units" = "Calcul impossible avec ces unités";
+"error.measure.divideByLength" = "Impossible de diviser par une longueur";
+"error.measure.currency" = "Impossible de combiner montants et longueurs";

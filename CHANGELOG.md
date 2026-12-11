@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 - Unreleased
+
+- New Measure mode for calculating with feet, inches and metric lengths.
+- Each unit keeps its own precision in Measure mode, including fractions for feet and inches.
+- New cube and cube root keys.
+- Currency amounts now round to cents automatically.
+- Repeating decimals in a calculation and in history are marked with a bar.
+- macOS panes, sliders and switches now match iPhone and iPad.
+
 ## 1.2.1 - Unreleased
 
 - Fixed mode selection bug on iPhone and iPad.

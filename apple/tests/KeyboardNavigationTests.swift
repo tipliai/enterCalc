@@ -11,6 +11,7 @@ final class KeyboardNavigationTests: XCTestCase {
         XCTAssertEqual(nextOption(after: "c", in: options), "a")
         XCTAssertEqual(nextOption(after: "z", in: options), "a", "An unknown value starts from the first option")
         XCTAssertEqual(nextOption(after: CalculatorMode.basic, in: CalculatorMode.allCases), .currency)
-        XCTAssertEqual(nextOption(after: CalculatorMode.currency, in: CalculatorMode.allCases), .basic)
+        XCTAssertEqual(nextOption(after: CalculatorMode.currency, in: CalculatorMode.allCases), .measurement)
+        XCTAssertEqual(nextOption(after: CalculatorMode.measurement, in: CalculatorMode.allCases), .basic)
     }
 }

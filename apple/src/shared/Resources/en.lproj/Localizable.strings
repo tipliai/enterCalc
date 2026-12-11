@@ -66,6 +66,8 @@
 /* Configurable function keys (issue #67) */
 "function.squareRoot" = "Square Root";
 "function.square" = "Square";
+"function.cube" = "Cube";
+"function.cubeRoot" = "Cube Root";
 "function.reciprocal" = "Reciprocal";
 "function.parentheses" = "Parentheses";
 "function.percent" = "Percent";
@@ -135,6 +137,8 @@
 "a11y.operator.approximately" = "approximately";
 "a11y.operator.percent" = "percent";
 "a11y.operator.squareRoot" = "square root of";
+"a11y.operator.cubeRoot" = "cube root of";
+"a11y.operator.cubeRootOf" = "cube root of %@";
 "a11y.announce.result" = "Equals %@";
 "a11y.announce.cleared" = "Cleared";
 "a11y.key.point" = "point";
@@ -169,3 +173,30 @@
 "a11y.selected" = "%@ selected";
 "a11y.functionKey.current" = "%@, current";
 "a11y.functionKey.hint" = "Sets the key to this action";
+
+/* Measure mode (#139) */
+"calculator.mode.measurement" = "Measure";
+"function.measurement" = "Measure Mode";
+"measure.unit.millimetre" = "Millimeters";
+"measure.unit.centimetre" = "Centimeters";
+"measure.unit.metre" = "Meters";
+"measure.unit.kilometre" = "Kilometers";
+"measure.unit.inch" = "Inches";
+"measure.unit.foot" = "Feet";
+"measure.unit.yard" = "Yards";
+"measure.unit.mile" = "Miles";
+"measure.unit.short" = "UNIT";
+"measure.pane.title" = "Result Unit";
+"measure.reset" = "Reset";
+"measure.precision" = "Precision";
+"measure.fractions" = "Fractions";
+"measure.symbol.foot" = "ft";
+"measure.symbol.inch" = "in";
+"measure.paste.spellings" = "";
+"measure.key.inch" = "in";
+"measure.key.foot" = "ft";
+"measure.key.yard" = "yd";
+"measure.key.mile" = "mi";
+"error.measure.units" = "Can't calculate with these units";
+"error.measure.divideByLength" = "Can't divide by a length";
+"error.measure.currency" = "Can't mix money and lengths";

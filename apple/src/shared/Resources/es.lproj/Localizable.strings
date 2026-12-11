@@ -66,6 +66,8 @@
 /* Teclas de función configurables (incidencia #67) */
 "function.squareRoot" = "Raíz cuadrada";
 "function.square" = "Cuadrado";
+"function.cube" = "Al cubo";
+"function.cubeRoot" = "Raíz cúbica";
 "function.reciprocal" = "Inverso";
 "function.parentheses" = "Paréntesis";
 "function.percent" = "Porcentaje";
@@ -135,6 +137,8 @@
 "a11y.operator.approximately" = "aproximadamente";
 "a11y.operator.percent" = "por ciento";
 "a11y.operator.squareRoot" = "raíz cuadrada de";
+"a11y.operator.cubeRoot" = "raíz cúbica de";
+"a11y.operator.cubeRootOf" = "raíz cúbica de %@";
 "a11y.announce.result" = "Igual a %@";
 "a11y.announce.cleared" = "Borrado";
 "a11y.key.point" = "coma";
@@ -169,3 +173,30 @@
 "a11y.selected" = "%@ seleccionado";
 "a11y.functionKey.current" = "%@, actual";
 "a11y.functionKey.hint" = "Asigna esta acción a la tecla";
+
+/* Measure mode (#139) */
+"calculator.mode.measurement" = "Medidas";
+"function.measurement" = "Modo de medición";
+"measure.unit.millimetre" = "Milímetros";
+"measure.unit.centimetre" = "Centímetros";
+"measure.unit.metre" = "Metros";
+"measure.unit.kilometre" = "Kilómetros";
+"measure.unit.inch" = "Pulgadas";
+"measure.unit.foot" = "Pies";
+"measure.unit.yard" = "Yardas";
+"measure.unit.mile" = "Millas";
+"measure.unit.short" = "UNIDAD";
+"measure.pane.title" = "Unidad del resultado";
+"measure.reset" = "Restablecer";
+"measure.precision" = "Precisión";
+"measure.fractions" = "Fracciones";
+"measure.symbol.foot" = "′";
+"measure.symbol.inch" = "″";
+"measure.paste.spellings" = "pulg=in, pulgada=in, pulgadas=in, pie=ft, pies=ft, yarda=yd, yardas=yd, milla=mi, millas=mi, metro=m, metros=m, centímetro=cm, centímetros=cm, milímetro=mm, milímetros=mm, kilómetro=km, kilómetros=km";
+"measure.key.inch" = "pulg";
+"measure.key.foot" = "pie";
+"measure.key.yard" = "yd";
+"measure.key.mile" = "mi";
+"error.measure.units" = "No se puede calcular con estas unidades";
+"error.measure.divideByLength" = "No se puede dividir entre una longitud";
+"error.measure.currency" = "No se pueden combinar importes y longitudes";

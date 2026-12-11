@@ -27,11 +27,38 @@ final class CalculatorFunctionKeyTests: XCTestCase {
         XCTAssertEqual(Set(defaults).count, defaults.count)
     }
 
-    // The chooser has to offer every function; a case added to the enum and
-    // forgotten in `chooserOrder` would be unreachable.
+    // The choosers have to offer every function between them; a case added to
+    // the enum and forgotten in an order would be unreachable. Units appear
+    // only in the unit row's chooser (#139).
     func testChooserOrderCoversEveryFunction() {
-        XCTAssertEqual(Set(CalculatorFunctionKey.chooserOrder), Set(CalculatorFunctionKey.allCases))
-        XCTAssertEqual(CalculatorFunctionKey.chooserOrder.count, CalculatorFunctionKey.allCases.count)
+        let both = CalculatorFunctionKey.chooserOrder + CalculatorFunctionKey.unitChooserOrder
+        XCTAssertEqual(Set(both), Set(CalculatorFunctionKey.allCases))
+        XCTAssertEqual(both.count, CalculatorFunctionKey.allCases.count)
+        XCTAssertTrue(CalculatorFunctionKey.unitChooserOrder.allSatisfy(\.isUnit))
+        XCTAssertFalse(CalculatorFunctionKey.chooserOrder.contains(where: \.isUnit))
+    }
+
+    func testUnitsStayInTheUnitRow() {
+        var assignments = CalculatorFunctionKeyAssignments()
+        assignments.assign(.unitMile, to: .action1)
+        XCTAssertEqual(assignments[.action1], .undo)
+        assignments.assign(.undo, to: .unit1)
+        XCTAssertEqual(assignments[.unit1], .unitMillimetre)
+
+        assignments.assign(.unitMile, to: .unit1)
+        XCTAssertEqual(assignments[.unit1], .unitMile)
+
+        // A stored layout that put a unit in the action row is ignored there.
+        let stored = CalculatorFunctionKeyAssignments(serialized: "action1=unitMile;unit2=undo")
+        XCTAssertEqual(stored[.action1], .undo)
+        XCTAssertEqual(stored[.unit2], .unitCentimetre)
+    }
+
+    func testSwappingUnitsTradesPlaces() {
+        var assignments = CalculatorFunctionKeyAssignments()
+        assignments.assign(.unitInch, to: .unit1)
+        XCTAssertEqual(assignments[.unit1], .unitInch)
+        XCTAssertEqual(assignments[.unit4], .unitMillimetre)
     }
 
     // MARK: - Assignment
@@ -221,6 +248,8 @@ final class CalculatorFunctionKeyTests: XCTestCase {
                 XCTAssertFalse(glyph.isEmpty, "\(function.rawValue)")
             case .currencySymbol:
                 break
+            case .asset(let name):
+                XCTAssertFalse(name.isEmpty, "\(function.rawValue)")
             }
         }
     }
@@ -230,13 +259,15 @@ final class CalculatorFunctionKeyTests: XCTestCase {
     func testRawValuesAreStable() {
         XCTAssertEqual(
             Set(CalculatorFunctionKey.allCases.map(\.rawValue)),
-            ["undo", "redo", "toggleSign", "currency", "rounding", "backspace",
-             "squareRoot", "square", "reciprocal", "parentheses", "percent"]
+            ["undo", "redo", "toggleSign", "currency", "rounding", "backspace", "cube", "cubeRoot",
+             "squareRoot", "square", "reciprocal", "parentheses", "percent", "measurement",
+             "unitMillimetre", "unitCentimetre", "unitMetre", "unitKilometre",
+             "unitInch", "unitFoot", "unitYard", "unitMile"]
         )
         XCTAssertEqual(
             Set(CalculatorFunctionSlot.allCases.map(\.rawValue)),
             ["action1", "action2", "action3", "action4", "action5", "action6",
-             "parenthesesKey", "percentKey"]
+             "parenthesesKey", "percentKey", "unit1", "unit2", "unit3", "unit4", "unit5", "unit6"]
         )
     }
 

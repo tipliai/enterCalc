@@ -69,7 +69,8 @@ public enum DisplaySpeech {
         "=": "a11y.operator.equals",
         "≈": "a11y.operator.approximately",
         "%": "a11y.operator.percent",
-        "√": "a11y.operator.squareRoot"
+        "√": "a11y.operator.squareRoot",
+        "∛": "a11y.operator.cubeRoot"
     ]
 
     /// The text with operator glyphs replaced by words, decimals read digit
@@ -113,8 +114,22 @@ public enum DisplaySpeech {
             }
         }
 
+        // Characters already read as part of a cube root's operand.
+        var skipUntil = 0
         for (index, character) in characters.enumerated() {
-            if let key = operatorWords[character] {
+            if index < skipUntil { continue }
+            if character == "∛", let close = matchingParenthesis(openingAt: index + 1, in: characters) {
+                // "∛(27)" is read through a template, so languages that say
+                // the number first ("27の立方根") can put it there.
+                flush()
+                let operand = spoken(
+                    String(characters[(index + 2)..<close]),
+                    decimalSeparator: decimalSeparator,
+                    localize: localize
+                )
+                pieces.append(format(localize(cubeRootOfKey), "(\(operand))"))
+                skipUntil = close + 1
+            } else if let key = operatorWords[character] {
                 flush()
                 pieces.append(localize(key))
             } else if character == "-", isMinusSign(at: index, in: characters) {
@@ -122,6 +137,11 @@ public enum DisplaySpeech {
                 pieces.append(localize("a11y.operator.minus"))
             } else if character.isWhitespace, !isGroupingSpace(at: index, in: characters) {
                 flush()
+            } else if character.isLetter, current.last?.isNumber == true,
+                      LengthUnit.parse(String(characters[index...].prefix(while: \.isLetter))) != nil {
+                // A unit against its number (`8ft`) is read as its own word.
+                flush()
+                current.append(character)
             } else {
                 current.append(character)
             }
@@ -295,6 +315,8 @@ public enum DisplaySpeech {
             return localize("a11y.operator.percent")
         case "√":
             return localize("a11y.operator.squareRoot")
+        case "∛":
+            return localize("a11y.operator.cubeRoot")
         case "(":
             return localize("a11y.key.openParenthesis")
         case ")":
@@ -415,6 +437,25 @@ public enum DisplaySpeech {
         guard index > 0 else { return true }
         let previous = characters[index - 1]
         return previous.isWhitespace || previous == "("
+    }
+
+    /// The template for a cube root and its operand: "cube root of %@" in
+    /// English, "%@の立方根" in Japanese.
+    static let cubeRootOfKey = "a11y.operator.cubeRootOf"
+
+    /// The index of the ")" closing the "(" at `start`, or nil when there is
+    /// no "(" there or it is never closed.
+    private static func matchingParenthesis(openingAt start: Int, in characters: [Character]) -> Int? {
+        guard start < characters.count, characters[start] == "(" else { return nil }
+        var depth = 0
+        for index in start..<characters.count {
+            if characters[index] == "(" { depth += 1 }
+            if characters[index] == ")" {
+                depth -= 1
+                if depth == 0 { return index }
+            }
+        }
+        return nil
     }
 
     private static func format(_ template: String, _ arguments: String...) -> String {

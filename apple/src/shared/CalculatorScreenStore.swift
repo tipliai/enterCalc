@@ -17,6 +17,9 @@ public struct CalculatorScreenSettings: Equatable {
     public var currencySymbol: String
     /// Which function sits in each configurable key on this page.
     public var functionKeyAssignments: CalculatorFunctionKeyAssignments
+    /// Measure mode's UNIT pane choices for this page, as
+    /// `MeasurementDisplaySettings.serialized` ("" until changed).
+    public var measurementSettings: String
 
     public init(
         themeRawValue: String,
@@ -27,7 +30,8 @@ public struct CalculatorScreenSettings: Equatable {
         disablesButtonSound: Bool = false,
         keypadHeightMultiplier: Double = 1.0,
         currencySymbol: String = CurrencyCatalog.detected().symbol,
-        functionKeyAssignments: CalculatorFunctionKeyAssignments = .default
+        functionKeyAssignments: CalculatorFunctionKeyAssignments = .default,
+        measurementSettings: String = ""
     ) {
         self.themeRawValue = themeRawValue
         self.languageCode = languageCode
@@ -38,6 +42,7 @@ public struct CalculatorScreenSettings: Equatable {
         self.keypadHeightMultiplier = keypadHeightMultiplier
         self.currencySymbol = currencySymbol
         self.functionKeyAssignments = functionKeyAssignments
+        self.measurementSettings = measurementSettings
     }
 
     public var numberFormatStyle: NumberFormatStyle {
@@ -102,6 +107,9 @@ public final class CalculatorScreenSession: ObservableObject, Identifiable {
     public func applyCalculatorSettings() {
         viewModel.setScientificNotationEnabled(settings.usesScientificNotation)
         viewModel.setNumberFormatStyle(settings.numberFormatStyle)
+        viewModel.restoreMeasurementSettings(
+            MeasurementDisplaySettings(serialized: settings.measurementSettings, numberStyle: settings.numberFormatStyle)
+        )
     }
 
     private func bindViewModel() {

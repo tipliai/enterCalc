@@ -519,6 +519,7 @@ struct EnterCalcIOSView: View {
     @AppStorage("settings.reduceMotion.enabled") private var preferredReduceMotionEnabled: Bool = false
     @AppStorage("settings.currency.symbol") private var preferredCurrencySymbol: String = CurrencyCatalog.detected().symbol
     @AppStorage("settings.functionKeys.assignments") private var preferredFunctionKeyAssignmentsRaw: String = ""
+    @AppStorage("settings.measure") private var preferredMeasurementSettingsRaw: String = ""
 
     private var activeScreen: CalculatorScreenSession {
         if focusedHalf == .left, showsSecondaryCalculator, let screen = screenStore.secondaryScreen {
@@ -584,7 +585,8 @@ struct EnterCalcIOSView: View {
             disablesButtonSound: false,
             keypadHeightMultiplier: keypadHeightMultiplier,
             currencySymbol: preferredCurrencySymbol,
-            functionKeyAssignments: CalculatorFunctionKeyAssignments(serialized: preferredFunctionKeyAssignmentsRaw)
+            functionKeyAssignments: CalculatorFunctionKeyAssignments(serialized: preferredFunctionKeyAssignmentsRaw),
+            measurementSettings: preferredMeasurementSettingsRaw
         )
     }
 
@@ -784,6 +786,16 @@ struct EnterCalcIOSView: View {
         localized(function.accessibilityLabelKey)
     }
 
+    /// A mode's key is lit while its mode is on: the currency key in Currency
+    /// mode, the tape measure in Measure mode (#139).
+    func isModeKeyLit(_ function: CalculatorFunctionKey, on screen: CalculatorScreenSession) -> Bool {
+        switch function {
+        case .currency: return screen.viewModel.activeCurrencySymbol != nil
+        case .measurement: return screen.viewModel.isMeasurementMode
+        default: return false
+        }
+    }
+
     func performFunction(_ function: CalculatorFunctionKey, on screen: CalculatorScreenSession) {
         ReviewPromptIdleWait.shared.noteInput()
         switch function {
@@ -795,9 +807,20 @@ struct EnterCalcIOSView: View {
         case .backspace: screen.viewModel.backspace()
         case .squareRoot: screen.viewModel.squareRoot()
         case .square: screen.viewModel.square()
+        case .cube: screen.viewModel.cube()
+        case .cubeRoot: screen.viewModel.cubeRoot()
         case .reciprocal: screen.viewModel.reciprocal()
         case .parentheses: screen.viewModel.inputParentheses()
         case .percent: screen.viewModel.applyPercent()
+        case .measurement:
+            withAnimation(ModeControlsTransition.animation) {
+                screen.viewModel.toggleMeasurementMode()
+            }
+        case .unitMillimetre, .unitCentimetre, .unitMetre, .unitKilometre,
+             .unitInch, .unitFoot, .unitYard, .unitMile:
+            if let unit = function.lengthUnit {
+                screen.viewModel.inputMeasurementUnit(unit)
+            }
         }
 
         // Rounding opens a pane, which VoiceOver moves into; everything else
@@ -1096,6 +1119,9 @@ struct EnterCalcIOSView: View {
             // Leaving currency mode takes its tools with it, so a panel is
             // never left open over a calculator that is no longer in the mode.
             .onValueChange(of: activeScreen.viewModel.activeCurrencySymbol) { _ in
+                dismissCurrencyToolsIfNeeded()
+            }
+            .onValueChange(of: activeScreen.viewModel.isMeasurementMode) { _ in
                 dismissCurrencyToolsIfNeeded()
             }
             // Opening Settings or a pane, or switching page, ends a pending
@@ -1693,6 +1719,12 @@ private extension EnterCalcIOSView {
             break
         }
 
+        // Measure mode's own keys come first: `'`, `"`, unit letters, and `/`
+        // inside a number (#139).
+        if viewModel.handleMeasurementKey(inputChars) {
+            return true
+        }
+
         switch inputChars {
         case "(":
             viewModel.inputParenthesis("(")
@@ -1722,7 +1754,7 @@ private extension EnterCalcIOSView {
             viewModel.applyPercent()
             return true
         case "$", "€", "£", "¥", "₹", "₩", "₽", "฿", "₺", "₫", "₴", "₪", "₦", "₱", "₲", "₡", "₵", "₭", "₮", "₤", "₳", "₸", "₼", "₾", "₣", "₠", "₧", "₯", "₿":
-            viewModel.inputCurrencySymbol(inputChars)
+            viewModel.inputTypedCurrencySymbol(inputChars)
             return true
         case "=":
             playEnterButtonSoundIfEnabled()
@@ -1812,6 +1844,7 @@ private extension EnterCalcIOSView {
         preferredKeypadHeightMultiplier = settings.keypadHeightMultiplier
         preferredCurrencySymbol = settings.currencySymbol
         preferredFunctionKeyAssignmentsRaw = settings.functionKeyAssignments.serialized
+        preferredMeasurementSettingsRaw = settings.measurementSettings
         screenStore.syncHomeScreenSettings(settings)
     }
 
@@ -2159,7 +2192,8 @@ private extension EnterCalcIOSView {
                         },
                         onDismiss: { dismissHistoryOverlay() },
                         onCopyEntry: { entry in copyHistoryEntryResultToPasteboard(entry, from: activeScreen.viewModel) },
-                        onCopyOperationEntry: { entry in copyHistoryEntryOperationToPasteboard(entry, from: activeScreen.viewModel) }
+                        onCopyOperationEntry: { entry in copyHistoryEntryOperationToPasteboard(entry, from: activeScreen.viewModel) },
+                        presentLine: { [viewModel = activeScreen.viewModel] in viewModel.presentedHistoryLine($1, for: $0) }
                     )
                     .accessibilityPane(
                         title: localized("a11y.pane.history"),
@@ -2235,6 +2269,33 @@ private extension EnterCalcIOSView {
                     .accessibilityPane(
                         title: localized("currency.tip.title"),
                         closedAnnouncement: paneClosed("currency.tip.title"),
+                        onClose: { dismissActiveOverlay() }
+                    )
+                }
+            } else if activeOverlay == .unit {
+                roundingOverlayPanel(metrics: metrics) {
+                    let screen = activeScreen
+                    let viewModel = screen.viewModel
+                    MeasurementUnitPanel(
+                        settings: viewModel.measurementSettings,
+                        autoUnit: viewModel.measurementAutoUnit,
+                        power: viewModel.measurementResultPower,
+                        numberStyle: viewModel.numberFormatStyle,
+                        palette: palette,
+                        localized: { localized($0) },
+                        onChange: { settings in
+                            viewModel.setMeasurementSettings(settings)
+                            // Remembered per calculator page (#139).
+                            updateSettings(of: screen) { $0.measurementSettings = settings.serialized }
+                            triggerActionFeedback()
+                        },
+                        onDismiss: { dismissActiveOverlay() }
+                    )
+                    .padding(.bottom, roundingPanelBottomInset(mode: metrics.mode, isUpsideDown: counterRotatesForUpsideDownPortrait, safeAreaBottom: safeAreaInsets.bottom))
+                    .paneHeightLimit(paneMaxHeight)
+                    .accessibilityPane(
+                        title: localized("measure.pane.title"),
+                        closedAnnouncement: paneClosed("measure.pane.title"),
                         onClose: { dismissActiveOverlay() }
                     )
                 }
@@ -3407,15 +3468,18 @@ private extension EnterCalcIOSView {
             // but never under 18 pt (`keypad`), with a gap between each. Keys
             // shrunk by the resize handle would otherwise push the keypad past
             // its room, over the page dots (#168).
-            let baseRowUnits: CGFloat = 5 + (1.0 / 3.0)
-            let keypadSpacingUnits: CGFloat = 6
+            // Measure mode adds the unit row above the action row (#139), the
+            // same height, so the keys shrink to make room for it.
+            let compactRowCount: CGFloat = screen.viewModel.isMeasurementMode ? 2 : 1
+            let baseRowUnits: CGFloat = 5 + compactRowCount / 3.0
+            let keypadSpacingUnits: CGFloat = 5 + compactRowCount
             let keypadHeightForButtons = { (buttonHeight: CGFloat) -> CGFloat in
-                buttonHeight * 5 + max(18, buttonHeight / 3) + metrics.gridSpacing * keypadSpacingUnits
+                buttonHeight * 5 + compactRowCount * max(18, buttonHeight / 3) + metrics.gridSpacing * keypadSpacingUnits
             }
             let buttonHeightFitting = { (keypadHeight: CGFloat) -> CGFloat in
                 let rows = keypadHeight - metrics.gridSpacing * keypadSpacingUnits
                 let withActionRow = rows / baseRowUnits
-                return max(0, withActionRow >= 54 ? withActionRow : (rows - 18) / 5)
+                return max(0, withActionRow >= 54 ? withActionRow : (rows - 18 * compactRowCount) / 5)
             }
             let baseActualKeypadHeight = keypadHeightForButtons(baseButtonHeight)
             let baseResultAreaHeight = metrics.displayHeight + metrics.memoryHeight + (baseKeypadHeight - baseActualKeypadHeight)
@@ -3527,6 +3591,7 @@ private extension EnterCalcIOSView {
             )
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .unitRowLayoutAnimation(showing: screen.viewModel.isMeasurementMode, reduceMotion: reduceMotionEnabled)
     }
 
     func shouldOpenRoundingOverlayForSwipe(screen: CalculatorScreenSession, translation: CGSize, gestureStartLocation: CGPoint = .zero, isUpsideDownPortrait: Bool = false) -> Bool {
@@ -3663,7 +3728,8 @@ private extension EnterCalcIOSView {
             },
             onDismiss: { toggleOverlay(.history) },
             onCopyEntry: { entry in copyHistoryEntryResultToPasteboard(entry, from: screen.viewModel) },
-            onCopyOperationEntry: { entry in copyHistoryEntryOperationToPasteboard(entry, from: screen.viewModel) }
+            onCopyOperationEntry: { entry in copyHistoryEntryOperationToPasteboard(entry, from: screen.viewModel) },
+            presentLine: { [viewModel = screen.viewModel] in viewModel.presentedHistoryLine($1, for: $0) }
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
@@ -3784,7 +3850,9 @@ private extension EnterCalcIOSView {
             textScale: displayTextScale
         )
         let resultFontSize = displayFontSizes.result
-        let operationLineText = DisplayTextSizing.operationLineText(screen.viewModel.expressionDisplay)
+        let operationLineText = DisplayTextSizing.operationLineText(
+            screen.viewModel.presentedOperationLine(screen.viewModel.expressionDisplay)
+        )
         let operationMeasuringFont = EnterCalcFont.platformFont(size: displayFontSizes.operation)
         // Shrinks only when one number would not fit on a line (large text,
         // narrow display), so the line wraps between terms instead of inside a
@@ -3989,8 +4057,14 @@ private extension EnterCalcIOSView {
                         ScrollViewReader { scrollProxy in
                             ScrollView(.vertical, showsIndicators: false) {
                                 VStack(alignment: .trailing, spacing: metrics.displaySpacing) {
-                                    Text(verbatim: operationLineText)
+                                    DisplayRichText.text(
+                                        operationLineText,
+                                        styled: screen.viewModel.isMeasurementMode && !screen.viewModel.isErrorState,
+                                        fontSize: expressionFontSize,
+                                        unitScale: DisplayRichText.operationUnitScale
+                                    )
                                         .font(EnterCalcFont.appFont(size: expressionFontSize))
+                                        .repeatingDecimalBars()
                                         .foregroundStyle(palette.textSecondary)
                                         .frame(maxWidth: .infinity, alignment: .trailing)
                                         .multilineTextAlignment(.trailing)
@@ -4023,7 +4097,12 @@ private extension EnterCalcIOSView {
                                         .frame(maxWidth: .infinity, minHeight: resultLineHeight, maxHeight: resultLineHeight, alignment: .trailing)
                                         .id("resultDisplayLine")
                                     } else {
-                                        Text(screen.viewModel.display)
+                                        DisplayRichText.text(
+                                            screen.viewModel.display,
+                                            styled: screen.viewModel.isMeasurementMode && !screen.viewModel.isErrorState,
+                                            fontSize: resultFontSize,
+                                            unitScale: DisplayRichText.unitScale
+                                        )
                                             .font(EnterCalcFont.appFont(size: resultFontSize))
                                             .foregroundStyle(resultColor)
                                             .frame(maxWidth: .infinity, minHeight: resultLineHeight, maxHeight: resultLineHeight, alignment: .trailing)
@@ -4051,8 +4130,14 @@ private extension EnterCalcIOSView {
                     } else {
                         ZStack(alignment: .bottomLeading) {
                             VStack(alignment: .trailing, spacing: metrics.displaySpacing) {
-                                Text(verbatim: operationLineText)
+                                DisplayRichText.text(
+                                    operationLineText,
+                                    styled: screen.viewModel.isMeasurementMode && !screen.viewModel.isErrorState,
+                                    fontSize: expressionFontSize,
+                                    unitScale: DisplayRichText.operationUnitScale
+                                )
                                     .font(EnterCalcFont.appFont(size: expressionFontSize))
+                                    .repeatingDecimalBars()
                                     .foregroundStyle(palette.textSecondary)
                                     .frame(maxWidth: .infinity, alignment: .trailing)
                                     .multilineTextAlignment(.trailing)
@@ -4086,7 +4171,12 @@ private extension EnterCalcIOSView {
                                     )
                                     .frame(maxWidth: .infinity, minHeight: resultLineHeight, maxHeight: resultLineHeight, alignment: .trailing)
                                 } else {
-                                    Text(screen.viewModel.display)
+                                    DisplayRichText.text(
+                                        screen.viewModel.display,
+                                        styled: screen.viewModel.isMeasurementMode && !screen.viewModel.isErrorState,
+                                        fontSize: resultFontSize,
+                                        unitScale: DisplayRichText.unitScale
+                                    )
                                         .font(EnterCalcFont.appFont(size: resultFontSize))
                                         .foregroundStyle(resultColor)
                                         .frame(maxWidth: .infinity, minHeight: resultLineHeight, maxHeight: resultLineHeight, alignment: .trailing)
@@ -4241,6 +4331,10 @@ private extension EnterCalcIOSView {
     /// Leaving currency mode takes the tools with it, so a panel is never left
     /// open over a calculator that is no longer in currency mode.
     func dismissCurrencyToolsIfNeeded() {
+        if activeOverlay == .unit, !activeScreen.viewModel.isMeasurementMode {
+            dismissActiveOverlay()
+            return
+        }
         guard activeScreen.viewModel.activeCurrencySymbol == nil else { return }
         guard activeOverlay == .vat || activeOverlay == .tip else { return }
         dismissActiveOverlay()
@@ -4266,7 +4360,7 @@ private extension EnterCalcIOSView {
             // extra menu item, so VoiceOver counted three options, #145.)
             ForEach(CalculatorMode.allCases) { mode in
                 Toggle(isOn: Binding(get: { current == mode }, set: { _ in selectMode(mode, on: screen) })) {
-                    Label(localized(mode.localizationKey), systemImage: mode.systemImage)
+                    Label { Text(localized(mode.localizationKey)) } icon: { mode.image }
                 }
             }
         } label: {
@@ -4317,16 +4411,23 @@ private extension EnterCalcIOSView {
 
     func memoryControls(metrics: IOSLayoutMetrics, screen: CalculatorScreenSession, opacity: Double) -> some View {
         let showsCurrencyTools = screen.viewModel.activeCurrencySymbol != nil
+        let showsMeasurementTools = screen.viewModel.isMeasurementMode
         return HStack(spacing: 8) {
             modePicker(metrics: metrics, screen: screen, opacity: opacity)
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 8) {
-                currencyToolButton(metrics: metrics, screen: screen, titleKey: "currency.vat.short", pane: .vat, opacity: opacity)
-                currencyToolButton(metrics: metrics, screen: screen, titleKey: "currency.tip.short", pane: .tip, opacity: opacity)
+            ZStack(alignment: .trailing) {
+                HStack(spacing: 8) {
+                    currencyToolButton(metrics: metrics, screen: screen, titleKey: "currency.vat.short", pane: .vat, opacity: opacity)
+                    currencyToolButton(metrics: metrics, screen: screen, titleKey: "currency.tip.short", pane: .tip, opacity: opacity)
+                }
+                .modeControl(visible: showsCurrencyTools)
+
+                // Measure mode's one control: the result unit (#139).
+                currencyToolButton(metrics: metrics, screen: screen, titleKey: "measure.unit.short", pane: .unit, opacity: opacity)
+                    .modeControl(visible: showsMeasurementTools)
             }
-            .modeControl(visible: showsCurrencyTools)
         }
             .frame(maxWidth: .infinity, minHeight: metrics.memoryHeight, maxHeight: metrics.memoryHeight, alignment: .leading)
             .padding(.horizontal, metrics.displayHorizontalPadding)
@@ -4658,6 +4759,43 @@ private extension EnterCalcIOSView {
         let assignments = functionKeyAssignments(for: screen)
 
         return VStack(spacing: metrics.gridSpacing) {
+            // Measure mode's unit row (#139): six keys in the accent colour,
+            // each attaching its unit to the value being typed. Hold one to
+            // choose another unit, as with the action row below it.
+            if screen.viewModel.isMeasurementMode {
+                LazyVGrid(columns: actionColumns, spacing: metrics.gridSpacing) {
+                    // Keyed by language so the labels (`in`, `pulg`) follow a
+                    // language change straight away.
+                    ForEach(CalculatorFunctionSlot.unitRowSlots.map { UnitRowKey(slot: $0, language: screen.settings.languageCode) }, id: \.self) { key in
+                        let slot = key.slot
+                        let function = assignments[slot]
+                        IOSCompactActionButton(
+                            button: IOSActionRowButton(slot: slot, function: function),
+                            accessibilityLabel: functionKeyLabel(function),
+                            currencySymbol: screen.settings.currencySymbol,
+                            changeActionName: localized("functionKey.change"),
+                            holdHint: localized("functionKey.hint"),
+                            palette: palette,
+                            height: compactActionHeight,
+                            reduceMotionEnabled: reduceMotionEnabled,
+                            isConfigurable: true,
+                            isAccent: true,
+                            pressFeedback: triggerActionFeedback,
+                            action: {
+                                if let half { focusHalf(half) }
+                                performFunction(function, on: screen)
+                            },
+                            onChooserOpen: { slot, anchor, dragging in
+                                openFunctionChooser(for: slot, anchor: anchor, dragging: dragging)
+                            },
+                            onChooserDrag: { updateFunctionChooserDrag($0) },
+                            onChooserRelease: { releaseFunctionChooser() }
+                        )
+                    }
+                }
+                .transition(UnitRowTransition.row(reduceMotion: reduceMotionEnabled))
+            }
+
             LazyVGrid(columns: actionColumns, spacing: metrics.gridSpacing) {
                 ForEach(slots) { slot in
                     let function = assignments[slot]
@@ -4671,7 +4809,7 @@ private extension EnterCalcIOSView {
                         height: compactActionHeight,
                         reduceMotionEnabled: reduceMotionEnabled,
                         isConfigurable: true,
-                        isHighlighted: function == .currency && screen.viewModel.activeCurrencySymbol != nil,
+                        isHighlighted: isModeKeyLit(function, on: screen),
                         pressFeedback: triggerActionFeedback,
                         action: {
                             if let half { focusHalf(half) }
@@ -4745,7 +4883,7 @@ private extension EnterCalcIOSView {
                                     onChooserRelease: { releaseFunctionChooser() },
                                     operatorRevealProgress: introAnimationApplies(to: screen) ? operatorRevealProgress : 4.0,
                                     operatorAnimFadeOpacity: introAnimationApplies(to: screen) ? operatorAnimFadeOpacity : 0.0,
-                                    isHighlighted: button.function == .currency && screen.viewModel.activeCurrencySymbol != nil
+                                    isHighlighted: button.function.map { isModeKeyLit($0, on: screen) } ?? false
                                 )
                                 .frame(width: cellWidth * CGFloat(button.columnSpan) + spacing * CGFloat(button.columnSpan - 1))
                             }
@@ -5019,7 +5157,8 @@ private extension EnterCalcIOSView {
     /// A hardware keyboard's Down Arrow follows the same Settings switch as
     /// swiping down, so one switch turns off both ways in (#154).
     func openRoundingOverlayFromKeyboard() {
-        guard activeOverlay != .rounding, !activeScreen.settings.disablesSwipeDownToRound else { return }
+        guard activeOverlay != .rounding,
+              !activeScreen.settings.disablesSwipeDownToRound else { return }
         toggleOverlay(.rounding)
     }
 
@@ -5850,6 +5989,8 @@ private struct IOSHistoryPanel: View {
     let onDismiss: () -> Void
     let onCopyEntry: (HistoryEntry) -> Void
     let onCopyOperationEntry: (HistoryEntry) -> Void
+    /// The operation line as drawn: repeating results marked (`33.3̅…`).
+    let presentLine: (HistoryEntry, String) -> String
     @Environment(\.colorScheme) private var colorScheme
     // Body's default point size, not 1.0: see displayDynamicTypePointSize.
     @ScaledMetric(relativeTo: .body) private var historyDynamicTypePointSize: CGFloat = 17
@@ -5879,7 +6020,8 @@ private struct IOSHistoryPanel: View {
         onClear: @escaping () -> Void,
         onDismiss: @escaping () -> Void,
         onCopyEntry: @escaping (HistoryEntry) -> Void,
-        onCopyOperationEntry: @escaping (HistoryEntry) -> Void
+        onCopyOperationEntry: @escaping (HistoryEntry) -> Void,
+        presentLine: @escaping (HistoryEntry, String) -> String = { $1 }
     ) {
         self.entries = entries
         self.palette = palette
@@ -5895,6 +6037,7 @@ private struct IOSHistoryPanel: View {
         self.onDismiss = onDismiss
         self.onCopyEntry = onCopyEntry
         self.onCopyOperationEntry = onCopyOperationEntry
+        self.presentLine = presentLine
     }
 
     /// The phone's landscape column reads from its top; the iPad's column
@@ -6012,15 +6155,27 @@ private struct IOSHistoryPanel: View {
                                             : entry.displayExpression + " ="
                                         // Wraps only between terms, as the display does:
                                         // never inside a number or before a lone "=".
-                                        let lineText = DisplayTextSizing.operationLineText(expression)
-                                        Text(verbatim: lineText)
+                                        let lineText = DisplayTextSizing.operationLineText(presentLine(entry, expression))
+                                        let historyStyled = DisplayRichText.looksLikeMeasurement(entry.displayResult)
+                                        DisplayRichText.text(
+                                            lineText,
+                                            styled: historyStyled,
+                                            fontSize: historyExpressionFontSize(lineText),
+                                            unitScale: DisplayRichText.operationUnitScale
+                                        )
                                             .font(EnterCalcFont.appFont(size: historyExpressionFontSize(lineText)))
+                                            .repeatingDecimalBars()
                                             .foregroundColor(palette.textSecondary)
                                             .multilineTextAlignment(.trailing)
                                             .frame(maxWidth: .infinity, alignment: .trailing)
                                             .accessibilityLabel(Text(verbatim: expression))
                                         let resultFitsOnOneLine = historyResultFitsOnOneLine(entry.displayResult)
-                                        Text(entry.displayResult)
+                                        DisplayRichText.text(
+                                            entry.displayResult,
+                                            styled: historyStyled,
+                                            fontSize: scaledHistoryFontSize(metrics.panelPrimaryFontSize),
+                                            unitScale: DisplayRichText.unitScale
+                                        )
                                             .font(EnterCalcFont.appFont(size: scaledHistoryFontSize(metrics.panelPrimaryFontSize)))
                                             .foregroundColor(palette.textPrimary)
                                             // One number: shrink it to fit rather than break
@@ -6498,6 +6653,8 @@ private enum IOSOverlayPane {
     case rounding
     case vat
     case tip
+    /// Measure mode's result unit and precision (#139).
+    case unit
 }
 
 // Coarse layout buckets that drive metric selection below.
@@ -7243,6 +7400,9 @@ private struct IOSCalcButton {
         case .currencySymbol:
             title = currencySymbol
             symbolName = nil
+        case .asset:
+            title = ""
+            symbolName = nil
         }
 
         return IOSCalcButton(
@@ -7287,6 +7447,13 @@ private struct IOSCalcButton {
 
 // Model for a button in the secondary action row. Which function it runs is
 // the user's choice (#67), so it carries the slot as well as the function.
+/// A unit-row key's identity: its slot and the screen's language, so a
+/// language change redraws the key with its new label.
+private struct UnitRowKey: Hashable {
+    let slot: CalculatorFunctionSlot
+    let language: String
+}
+
 private struct IOSActionRowButton {
     let slot: CalculatorFunctionSlot
     let function: CalculatorFunctionKey
@@ -7307,6 +7474,9 @@ private struct IOSCompactActionButton: View {
     /// Shown in the accent colour while the mode it toggles is on: the
     /// currency key in Currency mode, since All Clear does not leave it.
     var isHighlighted: Bool = false
+    /// Always drawn in the accent colour, without being "selected": the
+    /// Measure-mode unit row (#139), so it stands apart from the action row.
+    var isAccent: Bool = false
     let pressFeedback: () -> Void
     let action: () -> Void
     let onChooserOpen: (CalculatorFunctionSlot, CGRect, Bool) -> Void
@@ -7347,7 +7517,7 @@ private struct IOSCompactActionButton: View {
                 function: button.function,
                 currencySymbol: currencySymbol,
                 fontSize: boundedIconFontSize,
-                color: isHighlighted ? palette.accentText : palette.textPrimary
+                color: labelColor
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(keyShape)
@@ -7394,12 +7564,24 @@ private struct IOSCompactActionButton: View {
         )
         .background(
             keyShape
-                .fill(isHighlighted ? AnyShapeStyle(palette.accentGradient) : AnyShapeStyle(palette.buttonFunction))
+                .fill(fill)
         )
         .accessibilityAddTraits(isHighlighted ? [.isSelected] : [])
         .clipShape(keyShape)
-        .functionKeyEar(cornerRadius: cornerRadius, ear: ear, color: isHighlighted ? palette.accentText.opacity(0.3) : palette.functionKeyEar)
+        .functionKeyEar(cornerRadius: cornerRadius, ear: ear, color: isLit ? palette.accentText.opacity(0.3) : palette.functionKeyEar)
         .frame(height: height)
+    }
+
+    /// Unit keys (`isAccent`) and a lit mode key take the theme's accent:
+    /// the blue gradient on Dark and Light, the white one on Blue.
+    private var isLit: Bool { isHighlighted || isAccent }
+
+    private var fill: AnyShapeStyle {
+        isLit ? AnyShapeStyle(palette.accentGradient) : AnyShapeStyle(palette.buttonFunction)
+    }
+
+    private var labelColor: Color {
+        isLit ? palette.accentText : palette.textPrimary
     }
 
     private var boundedIconFontSize: CGFloat {
@@ -7717,7 +7899,14 @@ private struct IOSKeypadButton: View {
     // other key keeps the glyph rendering it has always had.
     @ViewBuilder
     private var labelView: some View {
-        if let symbolName = button.symbolName {
+        if let function = button.function, case .asset = function.presentation {
+            FunctionKeyGlyph(
+                function: function,
+                currencySymbol: "",
+                fontSize: symbolBaseSize,
+                color: isHighlighted ? palette.accentText : button.foregroundColor(palette: palette)
+            )
+        } else if let symbolName = button.symbolName {
             // Sized like the text glyphs rather than like the vector assets,
             // which carry their own padding and so need the larger box.
             Image(systemName: symbolName)

@@ -66,6 +66,8 @@
 /* カスタマイズ可能なファンクションキー (Issue #67) */
 "function.squareRoot" = "平方根";
 "function.square" = "2乗";
+"function.cube" = "3乗";
+"function.cubeRoot" = "立方根";
 "function.reciprocal" = "逆数";
 "function.parentheses" = "かっこ";
 "function.percent" = "パーセント";
@@ -135,6 +137,8 @@
 "a11y.operator.approximately" = "約";
 "a11y.operator.percent" = "パーセント";
 "a11y.operator.squareRoot" = "ルート";
+"a11y.operator.cubeRoot" = "立方根";
+"a11y.operator.cubeRootOf" = "%@の立方根";
 "a11y.announce.result" = "答え %@";
 "a11y.announce.cleared" = "クリアしました";
 "a11y.key.point" = "点";
@@ -169,3 +173,30 @@
 "a11y.selected" = "%@ を選択";
 "a11y.functionKey.current" = "%@、現在の設定";
 "a11y.functionKey.hint" = "このキーにこの操作を割り当てます";
+
+/* Measure mode (#139) */
+"calculator.mode.measurement" = "長さ";
+"function.measurement" = "長さモード";
+"measure.unit.millimetre" = "ミリメートル";
+"measure.unit.centimetre" = "センチメートル";
+"measure.unit.metre" = "メートル";
+"measure.unit.kilometre" = "キロメートル";
+"measure.unit.inch" = "インチ";
+"measure.unit.foot" = "フィート";
+"measure.unit.yard" = "ヤード";
+"measure.unit.mile" = "マイル";
+"measure.unit.short" = "単位";
+"measure.pane.title" = "結果の単位";
+"measure.reset" = "リセット";
+"measure.precision" = "精度";
+"measure.fractions" = "分数";
+"measure.symbol.foot" = "′";
+"measure.symbol.inch" = "″";
+"measure.paste.spellings" = "インチ=in, フィート=ft, ヤード=yd, マイル=mi, メートル=m, センチ=cm, センチメートル=cm, ミリ=mm, ミリメートル=mm, キロ=km, キロメートル=km";
+"measure.key.inch" = "in";
+"measure.key.foot" = "ft";
+"measure.key.yard" = "yd";
+"measure.key.mile" = "mi";
+"error.measure.units" = "この単位では計算できません";
+"error.measure.divideByLength" = "長さでは割れません";
+"error.measure.currency" = "金額と長さは一緒に計算できません";

@@ -66,6 +66,8 @@
 /* 可自定义功能键 (议题 #67) */
 "function.squareRoot" = "平方根";
 "function.square" = "平方";
+"function.cube" = "立方";
+"function.cubeRoot" = "立方根";
 "function.reciprocal" = "倒数";
 "function.parentheses" = "括号";
 "function.percent" = "百分比";
@@ -135,6 +137,8 @@
 "a11y.operator.approximately" = "约等于";
 "a11y.operator.percent" = "%";
 "a11y.operator.squareRoot" = "根号";
+"a11y.operator.cubeRoot" = "立方根";
+"a11y.operator.cubeRootOf" = "%@的立方根";
 "a11y.announce.result" = "等于 %@";
 "a11y.announce.cleared" = "已清除";
 "a11y.key.point" = "点";
@@ -169,3 +173,30 @@
 "a11y.selected" = "已选择 %@";
 "a11y.functionKey.current" = "%@，当前";
 "a11y.functionKey.hint" = "将此操作分配给该键";
+
+/* Measure mode (#139) */
+"calculator.mode.measurement" = "长度";
+"function.measurement" = "长度模式";
+"measure.unit.millimetre" = "毫米";
+"measure.unit.centimetre" = "厘米";
+"measure.unit.metre" = "米";
+"measure.unit.kilometre" = "千米";
+"measure.unit.inch" = "英寸";
+"measure.unit.foot" = "英尺";
+"measure.unit.yard" = "码";
+"measure.unit.mile" = "英里";
+"measure.unit.short" = "单位";
+"measure.pane.title" = "结果单位";
+"measure.reset" = "重置";
+"measure.precision" = "精度";
+"measure.fractions" = "分数";
+"measure.symbol.foot" = "′";
+"measure.symbol.inch" = "″";
+"measure.paste.spellings" = "英寸=in, 英尺=ft, 码=yd, 英里=mi, 米=m, 厘米=cm, 毫米=mm, 千米=km, 公里=km";
+"measure.key.inch" = "英寸";
+"measure.key.foot" = "英尺";
+"measure.key.yard" = "码";
+"measure.key.mile" = "英里";
+"error.measure.units" = "无法用这些单位计算";
+"error.measure.divideByLength" = "不能除以长度";
+"error.measure.currency" = "金额和长度不能混合计算";
